@@ -55,6 +55,8 @@ class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextur
     private val videoWidth get() = if (aspect43) size43.first else 1920
     private val videoHeight get() = if (aspect43) size43.second else 1080
 
+    val sensorOrientation by lazy { recorder.cameraInfo().orientation }
+
     val isRecording get() = recorder.isRecording
     val isActive get() = active
 
@@ -302,6 +304,79 @@ class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextur
         onEvent?.invoke(Event.Finalize(if (success) savedUri else null))
     }
 
+    private val resetFocus = Runnable {
+        if (opened) {
+            recorder.resetFocus()
+        }
+    }
+
+    fun focusAt(x: Float, y: Float, callback: (Boolean) -> Unit): Boolean {
+        val view = texture ?: return false
+        if (!opened) {
+            return false
+        }
+
+        val viewWidth = view.width.toFloat()
+        val viewHeight = view.height.toFloat()
+        if (viewWidth == 0f || viewHeight == 0f) {
+            return false
+        }
+
+        val contentWidth = videoHeight.toFloat()
+        val contentHeight = videoWidth.toFloat()
+        val scale = minOf(viewWidth / contentWidth, viewHeight / contentHeight)
+        val width = contentWidth * scale
+        val height = contentHeight * scale
+        val normalizedX = (x - (viewWidth - width) / 2f) / width
+        val normalizedY = (y - (viewHeight - height) / 2f) / height
+        if (normalizedX !in 0f..1f || normalizedY !in 0f..1f) {
+            return false
+        }
+
+        val sensorX = (normalizedY * 2000f - 1000f).toInt()
+        val sensorY = ((1f - normalizedX) * 2000f - 1000f).toInt()
+
+        view.removeCallbacks(resetFocus)
+        return recorder.focusAt(sensorX, sensorY) { success ->
+            view.post { callback(success) }
+            view.postDelayed(resetFocus, FOCUS_HOLD_MS)
+        }
+    }
+
+    fun takeSnapshot(jpegRotation: Int, callback: (Uri?) -> Unit): Boolean {
+        if (!recorder.isRecording) {
+            return false
+        }
+
+        val view = texture
+        return recorder.takeVideoSnapshot(jpegRotation) { data ->
+            val savedUri = data?.let { saveJpeg(it) }
+            view?.post { callback(savedUri) } ?: callback(savedUri)
+        }
+    }
+
+    private fun saveJpeg(data: ByteArray): Uri? = try {
+        val contentResolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "IMG_${timestamp("yyyyMMdd_HHmmss_SSS")}.jpg")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/Camera")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)?.also {
+            contentResolver.openOutputStream(it)?.use { stream -> stream.write(data) }
+            contentResolver.update(
+                it,
+                ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
+                null,
+                null
+            )
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to save snapshot", e)
+        null
+    }
+
     private fun trimAudioTail(uri: Uri) {
         try {
             context.contentResolver.openFileDescriptor(uri, "rw")?.use { fd ->
@@ -378,7 +453,8 @@ class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextur
         }
     }
 
-    private fun timestamp() = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+    private fun timestamp(pattern: String = "yyyyMMdd_HHmmss") =
+        SimpleDateFormat(pattern, Locale.US).format(Date())
 
     companion object {
         private const val TAG = "LegacyHsrSession"
@@ -386,6 +462,8 @@ class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextur
         private const val EXPOSURE_CAP_ISO = 110
 
         private const val VIDHANCE_LATENCY_FRAMES = 32
+
+        private const val FOCUS_HOLD_MS = 5000L
 
         private val SIZE_4_3 = 1440 to 1080
         private val SIZE_4_3_FALLBACK = 1280 to 960

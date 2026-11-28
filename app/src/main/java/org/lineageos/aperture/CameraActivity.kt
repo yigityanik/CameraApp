@@ -251,6 +251,25 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
             }
         })
     }
+    private val legacyGestureDetector by lazy {
+        GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = true
+
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                secondaryTopBarLayout.hideToTop()
+
+                val x = e.x
+                val y = e.y
+                if (legacyHsrSession.focusAt(x, y) { hideFocusRing() }) {
+                    showFocusRing(legacyViewFinder.x + x, legacyViewFinder.y + y)
+                }
+
+                return true
+            }
+        })
+    }
+    private var screenRotation = Rotation.ROTATION_0
+
     private val zoomGestureDetector by lazy {
         ZoomGestureDetector(this) {
             when (it) {
@@ -485,7 +504,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         flashButton.setOnClickListener { viewModel.cycleFlashMode(false) }
         flashButton.setOnLongClickListener { viewModel.cycleFlashMode(true) }
         videoSnapshotButton.setOnClickListener {
-            viewModel.takeVideoSnapshot()
+            viewModel.takeVideoSnapshot(screenRotation)
 
             videoSnapshotButton.animate().cancel()
             videoSnapshotButton.alpha = 0.3f
@@ -510,7 +529,10 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
             secondaryTopBarLayout.hideToTop()
         }
         mainLayout.setOnClickListener { secondaryTopBarLayout.hideToTop() }
-        legacyViewFinder.setOnClickListener { secondaryTopBarLayout.hideToTop() }
+        legacyViewFinder.setOnTouchListener { _, event ->
+            gestureDetector.onTouchEvent(event)
+            legacyGestureDetector.onTouchEvent(event)
+        }
 
         // Observe preview stream state
         viewFinder.previewStreamState.observe(this) {
@@ -774,6 +796,29 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                 previewBlurView.alpha = 1f
             }.start()
         }
+    }
+
+    private fun showFocusRing(x: Float, y: Float) {
+        viewFinderFocus.x = x - (viewFinderFocus.width / 2)
+        viewFinderFocus.y = y - (viewFinderFocus.height / 2)
+        viewFinderFocus.isVisible = true
+        handler.removeMessages(MSG_HIDE_FOCUS_RING)
+        ValueAnimator.ofInt(0.px, 8.px).apply {
+            addUpdateListener { anim ->
+                viewFinderFocus.setPadding(anim.animatedValue as Int)
+            }
+        }.start()
+    }
+
+    private fun hideFocusRing() {
+        handler.removeMessages(MSG_HIDE_FOCUS_RING)
+        ValueAnimator.ofInt(8.px, 0.px).apply {
+            addUpdateListener { anim ->
+                viewFinderFocus.setPadding(anim.animatedValue as Int)
+            }
+        }.start()
+
+        handler.sendMessageDelayed(handler.obtainMessage(MSG_HIDE_FOCUS_RING), 500)
     }
 
     private fun fadeOutLegacyPreview() {
@@ -1179,6 +1224,8 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
 
         launch {
             viewModel.screenRotation.collectLatest { screenRotation ->
+                this@CameraActivity.screenRotation = screenRotation
+
                 val compensationValue = screenRotation.compensationValue.toFloat()
 
                 // Rotate sliders
@@ -1407,29 +1454,11 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
             viewModel.tapToFocusInfoState.collectLatest { tapToFocusInfoState ->
                 when (tapToFocusInfoState.focusState) {
                     CameraController.TAP_TO_FOCUS_STARTED -> {
-                        viewFinderFocus.x = viewFinder.x +
-                                tapToFocusInfoState.tapPoint!!.x - (viewFinderFocus.width / 2)
-                        viewFinderFocus.y = viewFinder.y +
-                                tapToFocusInfoState.tapPoint!!.y - (viewFinderFocus.height / 2)
-                        viewFinderFocus.isVisible = true
-                        handler.removeMessages(MSG_HIDE_FOCUS_RING)
-                        ValueAnimator.ofInt(0.px, 8.px).apply {
-                            addUpdateListener { anim ->
-                                viewFinderFocus.setPadding(anim.animatedValue as Int)
-                            }
-                        }.start()
+                        val tapPoint = tapToFocusInfoState.tapPoint!!
+                        showFocusRing(viewFinder.x + tapPoint.x, viewFinder.y + tapPoint.y)
                     }
 
-                    else -> {
-                        handler.removeMessages(MSG_HIDE_FOCUS_RING)
-                        ValueAnimator.ofInt(8.px, 0.px).apply {
-                            addUpdateListener { anim ->
-                                viewFinderFocus.setPadding(anim.animatedValue as Int)
-                            }
-                        }.start()
-
-                        handler.sendMessageDelayed(handler.obtainMessage(MSG_HIDE_FOCUS_RING), 500)
-                    }
+                    else -> hideFocusRing()
                 }
             }
         }

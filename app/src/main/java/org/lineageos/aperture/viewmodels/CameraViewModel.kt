@@ -1256,7 +1256,26 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
      */
     val videoSnapshotEvents = MutableSharedFlow<Uri?>(extraBufferCapacity = 4)
 
-    fun takeVideoSnapshot() {
+    fun takeVideoSnapshot(screenRotation: Rotation) {
+        legacyHsrSession?.takeIf { it.isActive }?.let { session ->
+            val started = cameraState.value.isRecordingVideo && session.takeSnapshot(
+                (session.sensorOrientation + screenRotation.offset) % 360
+            ) { uri ->
+                uri?.let {
+                    if (!inSingleCaptureMode.value) {
+                        mediaRepository.broadcastNewPicture(it)
+                    }
+                }
+                videoSnapshotEvents.tryEmit(uri)
+            }
+            if (started) {
+                cameraSoundsUtils.playShutterClick()
+            } else {
+                videoSnapshotEvents.tryEmit(null)
+            }
+            return
+        }
+
         if (!cameraState.value.isRecordingVideo || !cameraController.isImageCaptureEnabled) {
             videoSnapshotEvents.tryEmit(null)
             return

@@ -3,6 +3,7 @@
 package org.lineageos.aperture.legacy
 
 import android.annotation.SuppressLint
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.hardware.Camera
 import android.media.CamcorderProfile
@@ -207,6 +208,79 @@ class LegacyHsrRecorder(private val cameraId: Int = 0) {
 
     fun cameraInfo() = Camera.CameraInfo().also { Camera.getCameraInfo(cameraId, it) }
 
+    fun focusAt(x: Int, y: Int, callback: (Boolean) -> Unit): Boolean {
+        val cam = camera ?: return false
+        return try {
+            cam.cancelAutoFocus()
+
+            val p = cam.parameters
+            val left = (x - FOCUS_AREA_RADIUS).coerceIn(-1000, 1000 - 2 * FOCUS_AREA_RADIUS)
+            val top = (y - FOCUS_AREA_RADIUS).coerceIn(-1000, 1000 - 2 * FOCUS_AREA_RADIUS)
+            val areas = listOf(
+                Camera.Area(
+                    Rect(left, top, left + 2 * FOCUS_AREA_RADIUS, top + 2 * FOCUS_AREA_RADIUS),
+                    1000
+                )
+            )
+            if (p.maxNumFocusAreas > 0) {
+                p.focusAreas = areas
+            }
+            if (p.maxNumMeteringAreas > 0) {
+                p.meteringAreas = areas
+            }
+            if (Camera.Parameters.FOCUS_MODE_AUTO in p.supportedFocusModes.orEmpty()) {
+                p.focusMode = Camera.Parameters.FOCUS_MODE_AUTO
+            }
+            cam.parameters = p
+
+            cam.autoFocus { success, _ -> callback(success) }
+            true
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Failed to focus", e)
+            false
+        }
+    }
+
+    fun resetFocus() {
+        val cam = camera ?: return
+        try {
+            cam.cancelAutoFocus()
+
+            val p = cam.parameters
+            if (p.maxNumFocusAreas > 0) {
+                p.focusAreas = null
+            }
+            if (p.maxNumMeteringAreas > 0) {
+                p.meteringAreas = null
+            }
+            if (Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO in p.supportedFocusModes.orEmpty()) {
+                p.focusMode = Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO
+            }
+            cam.parameters = p
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Failed to reset focus", e)
+        }
+    }
+
+    fun takeVideoSnapshot(jpegRotation: Int, callback: (ByteArray?) -> Unit): Boolean {
+        val cam = camera ?: return false
+        return try {
+            val p = cam.parameters
+            if (!p.isVideoSnapshotSupported) {
+                return false
+            }
+            p.setRotation(jpegRotation)
+            p.jpegQuality = 95
+            cam.parameters = p
+
+            cam.takePicture(null, null) { data, _ -> callback(data) }
+            true
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Failed to take video snapshot", e)
+            false
+        }
+    }
+
     fun setExposureTimeMs(ms: Double?): Boolean {
         val cam = camera ?: return false
         if (isRecording) {
@@ -247,6 +321,8 @@ class LegacyHsrRecorder(private val cameraId: Int = 0) {
         private const val TAG = "LegacyHsrRecorder"
 
         private const val CAMERA_HAL_API_VERSION_1_0 = 0x100
+
+        private const val FOCUS_AREA_RADIUS = 100
 
         private fun openLegacy(id: Int): Camera = try {
             val method = Camera::class.java.getMethod(
