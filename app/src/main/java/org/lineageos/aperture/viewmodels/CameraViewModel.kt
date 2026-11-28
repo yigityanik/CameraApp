@@ -789,6 +789,11 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
     val videoMicMode = MutableStateFlow(preferencesRepository.videoMicMode.value)
 
     /**
+     * Photo HDR scene mode status.
+     */
+    val photoHdr = MutableStateFlow(preferencesRepository.photoHdr.value)
+
+    /**
      * Video [AudioConfig].
      */
     var videoAudioConfig: AudioConfig = AudioConfig.AUDIO_DISABLED
@@ -1499,6 +1504,18 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
                 videoDynamicRange = videoDynamicRange,
             )
         }
+
+    /**
+     * Toggle the photo HDR scene mode.
+     */
+    fun togglePhotoHdr() {
+        if (cameraState.value != CameraState.IDLE) {
+            return
+        }
+
+        photoHdr.value = !photoHdr.value
+        preferencesRepository.photoHdr.value = photoHdr.value
+    }
 
     /**
      * Toggle the video microphone status.

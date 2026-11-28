@@ -120,6 +120,14 @@ class PreferencesRepository(
     ).asPreferenceHolder()
 
     /**
+     * Whether the HAL HDR scene mode should be used for photos.
+     */
+    val photoHdr = primitivePreference(
+        key = "photo_hdr",
+        defaultValue = false,
+    ).asPreferenceHolder()
+
+    /**
      * Desired [ImageCapture.CaptureMode] for photos.
      */
     val photoCaptureMode = enumPreference(

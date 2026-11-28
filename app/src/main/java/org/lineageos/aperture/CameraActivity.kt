@@ -15,6 +15,8 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.AnimatedVectorDrawable
 import android.graphics.drawable.ColorDrawable
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
 import android.icu.text.DecimalFormat
 import android.net.Uri
 import android.os.Build
@@ -155,6 +157,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
     private val capturePreviewLayout by lazy { findViewById<CapturePreviewLayout>(R.id.capturePreviewLayout) }
     private val countDownView by lazy { findViewById<CountDownView>(R.id.countDownView) }
     private val effectButton by lazy { findViewById<Button>(R.id.effectButton) }
+    private val photoHdrButton by lazy { findViewById<Button>(R.id.photoHdrButton) }
     private val exposureLevel by lazy { findViewById<VerticalSlider>(R.id.exposureLevel) }
     private val flashButton by lazy { findViewById<ImageButton>(R.id.flashButton) }
     private val flipCameraButton by lazy { findViewById<ImageButton>(R.id.flipCameraButton) }
@@ -202,6 +205,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
     // QR
     private val qrBottomSheetDialog by lazy { QrBottomSheetDialog(this) }
     private val isGoogleLensAvailable by lazy { GoogleLensUtils.isGoogleLensAvailable(this) }
+
+    private var boundCameraConfiguration: CameraConfiguration? = null
+    private var boundPhotoHdr = false
 
     private var viewFinderTouchEvent: MotionEvent? = null
     private val gestureDetector by lazy {
@@ -435,6 +441,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         videoFrameRateButton.setOnClickListener { viewModel.cycleVideoFrameRate() }
         videoDynamicRangeButton.setOnClickListener { viewModel.cycleVideoDynamicRange() }
         effectButton.setOnClickListener { viewModel.cycleExtensionMode() }
+        photoHdrButton.setOnClickListener { viewModel.togglePhotoHdr() }
         gridButton.setOnClickListener { viewModel.cycleGridMode() }
         timerButton.setOnClickListener { viewModel.toggleTimerMode() }
         micButton.setOnClickListener { viewModel.toggleVideoMicrophoneEnabled() }
@@ -720,6 +727,8 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                 // Update secondary top bar buttons
                 aspectRatioButton.isVisible = cameraMode != CameraMode.VIDEO
                 videoQualityButton.isVisible = cameraMode == CameraMode.VIDEO
+                photoHdrButton.isVisible = cameraMode == CameraMode.PHOTO
+                        && boundCameraConfiguration?.camera?.supportsSceneHdr != false
                 videoFrameRateButton.isVisible = cameraMode == CameraMode.VIDEO
                 videoDynamicRangeButton.isVisible = cameraMode == CameraMode.VIDEO
                 micButton.isVisible = cameraMode == CameraMode.VIDEO
@@ -1323,6 +1332,34 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         }
 
         launch {
+            viewModel.photoHdr.collectLatest { photoHdr ->
+                photoHdrButton.setCompoundDrawablesWithIntrinsicBounds(
+                    0,
+                    when (photoHdr) {
+                        true -> R.drawable.ic_hdr_on
+                        false -> R.drawable.ic_hdr_off
+                    },
+                    0,
+                    0
+                )
+                photoHdrButton.setText(
+                    when (photoHdr) {
+                        true -> R.string.photo_hdr_on
+                        false -> R.string.photo_hdr_off
+                    }
+                )
+
+                val cameraConfiguration = boundCameraConfiguration
+                if (cameraConfiguration is CameraConfiguration.Photo
+                    && photoHdr != boundPhotoHdr
+                ) {
+                    viewModel.cameraController.unbind()
+                    bindCameraUseCases(cameraConfiguration)
+                }
+            }
+        }
+
+        launch {
             viewModel.isVideoMicButtonEnabled.collectLatest { isVideoMicButtonEnabled ->
                 micButton.isEnabled = isVideoMicButtonEnabled
             }
@@ -1630,6 +1667,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         // Bind camera controller to lifecycle
         viewModel.cameraController.bindToLifecycle(this)
 
+        boundCameraConfiguration = cameraConfiguration
+        boundPhotoHdr = viewModel.photoHdr.value
+
         // Wait for camera to be ready
         lifecycleScope.launch {
             viewModel.cameraController.initializationFuture.await()
@@ -1641,8 +1681,24 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
 
             val camera2Options = cameraConfiguration.camera2Options
 
+            val photoHdr = cameraConfiguration is CameraConfiguration.Photo
+                    && boundPhotoHdr
+                    && cameraConfiguration.camera.supportsSceneHdr
+
             // Set Camera2 CaptureRequest options
             camera2CameraControl.setCaptureRequestOptions(CaptureRequestOptions.Builder()
+                .apply {
+                    if (photoHdr) {
+                        setCaptureRequestOption(
+                            CaptureRequest.CONTROL_MODE,
+                            CameraMetadata.CONTROL_MODE_USE_SCENE_MODE
+                        )
+                        setCaptureRequestOption(
+                            CaptureRequest.CONTROL_SCENE_MODE,
+                            CameraMetadata.CONTROL_SCENE_MODE_HDR
+                        )
+                    }
+                }
                 .setFrameRate(
                     when (cameraConfiguration) {
                         is CameraConfiguration.Video -> cameraConfiguration.videoFrameRate

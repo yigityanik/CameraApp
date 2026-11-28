@@ -19,6 +19,8 @@
     <string name="pro_button_description">Pro settings</string>
     <string name="shutter_button_description">Shutter</string>
     <string name="video_recording_state_button_description">Pause/resume video recording</string>
+    <string name="photo_hdr_off">HDR off</string>
+    <string name="photo_hdr_on">HDR on</string>
 
     <!-- Secondary button text -->
     <string name="timer_off">TIMER OFF</string>

@@ -124,6 +124,10 @@ class Camera private constructor(
             )
         }
 
+    val supportsSceneHdr = camera2CameraInfo.getCameraCharacteristic(
+        CameraCharacteristics.CONTROL_AVAILABLE_SCENE_MODES
+    )?.contains(CameraMetadata.CONTROL_SCENE_MODE_HDR) == true
+
     val supportedVideoStabilizationModes = buildList {
         add(VideoStabilizationMode.OFF)
 
