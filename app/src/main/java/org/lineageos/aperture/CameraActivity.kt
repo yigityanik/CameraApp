@@ -5,16 +5,22 @@
 
 package org.lineageos.aperture
 
+import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
 import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.AnimatedVectorDrawable
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.icu.text.DecimalFormat
@@ -31,6 +37,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.HorizontalScrollView
 import android.widget.ImageButton
@@ -80,6 +87,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -173,6 +181,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
     private val mainLayout by lazy { findViewById<ConstraintLayout>(R.id.mainLayout) }
     private val micButton by lazy { findViewById<Button>(R.id.micButton) }
     private val previewBlurView by lazy { findViewById<PreviewBlurView>(R.id.previewBlurView) }
+    private val primaryBarLayout by lazy { findViewById<ConstraintLayout>(R.id.primaryBarLayout) }
     private val proButton by lazy { findViewById<ImageButton>(R.id.proButton) }
     private val screenFlashView by lazy { findViewById<ScreenFlashView>(R.id.screenFlashView) }
     private val secondaryBottomBarLayout by lazy { findViewById<ConstraintLayout>(R.id.secondaryBottomBarLayout) }
@@ -652,6 +661,97 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         // Initialize stuff after camera permissions are granted
         lifecycleScope.launch {
             queueSetupWithCameraPermissions()
+        }
+    }
+
+    private class RisingBlackDrawable : Drawable() {
+        private val paint = Paint().apply { color = Color.BLACK }
+
+        var fraction = 0f
+            set(value) {
+                field = value.coerceIn(0f, 1f)
+                invalidateSelf()
+            }
+
+        override fun draw(canvas: Canvas) {
+            if (fraction <= 0f) {
+                return
+            }
+
+            canvas.drawRect(
+                bounds.left.toFloat(),
+                bounds.bottom - bounds.height() * fraction,
+                bounds.right.toFloat(),
+                bounds.bottom.toFloat(),
+                paint
+            )
+        }
+
+        override fun setAlpha(alpha: Int) {}
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {}
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
+    }
+
+    private val previewViews
+        get() = listOf(viewFinder, previewBlurView)
+
+    private var aspectChromeIs43: Boolean? = null
+    private var aspectChromeAnimator: ValueAnimator? = null
+
+    private fun applyAspectChrome(is43: Boolean) {
+        val dockFrom = if (aspectChromeIs43 == true) Color.BLACK else DOCK_TRANSLUCENT
+        val dockTo = if (is43) Color.BLACK else DOCK_TRANSLUCENT
+        val bandFrom = if (aspectChromeIs43 == true) 1f else 0f
+        val bandTo = if (is43) 1f else 0f
+        val primaryBarDrawable = primaryBarLayout.background as? RisingBlackDrawable
+            ?: RisingBlackDrawable().also { primaryBarLayout.background = it }
+        val modeSelectorDrawable = cameraModeSelectorLayout.background as? RisingBlackDrawable
+            ?: RisingBlackDrawable().also { cameraModeSelectorLayout.background = it }
+        val animate = aspectChromeIs43 != null && aspectChromeIs43 != is43
+        aspectChromeIs43 = is43
+
+        secondaryBottomBarLayout.post {
+            val yFrom = viewFinder.translationY
+            val yTo = if (is43) secondaryBottomBarLayout.bottom.toFloat() else 0f
+            val argbEvaluator = ArgbEvaluator()
+
+            fun frame(fraction: Float) {
+                previewViews.forEach { it.translationY = yFrom + (yTo - yFrom) * fraction }
+
+                val dock = argbEvaluator.evaluate(fraction, dockFrom, dockTo) as Int
+                secondaryBottomBarLayout.setBackgroundColor(dock)
+                secondaryTopBarLayout.setBackgroundColor(dock)
+
+                val modeSelectorHeight = cameraModeSelectorLayout.height.toFloat()
+                val primaryBarHeight = primaryBarLayout.height.toFloat()
+                val band = bandFrom + (bandTo - bandFrom) * fraction
+                val bandHeight = band * (modeSelectorHeight + primaryBarHeight)
+                modeSelectorDrawable.fraction = if (modeSelectorHeight > 0f) {
+                    bandHeight / modeSelectorHeight
+                } else {
+                    band
+                }
+                primaryBarDrawable.fraction = if (primaryBarHeight > 0f) {
+                    (bandHeight - modeSelectorHeight) / primaryBarHeight
+                } else {
+                    band
+                }
+            }
+
+            aspectChromeAnimator?.cancel()
+            if (!animate) {
+                frame(1f)
+                return@post
+            }
+            aspectChromeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 280
+                interpolator = DecelerateInterpolator()
+                addUpdateListener { frame(it.animatedValue as Float) }
+                start()
+            }
         }
     }
 
@@ -1148,10 +1248,10 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
             viewModel.tapToFocusInfoState.collectLatest { tapToFocusInfoState ->
                 when (tapToFocusInfoState.focusState) {
                     CameraController.TAP_TO_FOCUS_STARTED -> {
-                        viewFinderFocus.x =
-                            tapToFocusInfoState.tapPoint!!.x - (viewFinderFocus.width / 2)
-                        viewFinderFocus.y =
-                            tapToFocusInfoState.tapPoint!!.y - (viewFinderFocus.height / 2)
+                        viewFinderFocus.x = viewFinder.x +
+                                tapToFocusInfoState.tapPoint!!.x - (viewFinderFocus.width / 2)
+                        viewFinderFocus.y = viewFinder.y +
+                                tapToFocusInfoState.tapPoint!!.y - (viewFinderFocus.height / 2)
                         viewFinderFocus.isVisible = true
                         handler.removeMessages(MSG_HIDE_FOCUS_RING)
                         ValueAnimator.ofInt(0.px, 8.px).apply {
@@ -1192,6 +1292,14 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         launch {
             viewModel.isShutterButtonEnabled.collectLatest { isShutterButtonEnabled ->
                 shutterButton.isEnabled = isShutterButtonEnabled
+            }
+        }
+
+        launch {
+            combine(viewModel.cameraMode, viewModel.photoAspectRatio) { cameraMode, photoAspectRatio ->
+                cameraMode == CameraMode.PHOTO && photoAspectRatio == AspectRatio.RATIO_4_3
+            }.collectLatest {
+                applyAspectChrome(it)
             }
         }
 
@@ -1618,6 +1726,16 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                         )
                         .build()
 
+                viewModel.cameraController.previewResolutionSelector =
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(
+                            AspectRatioStrategy(
+                                cameraConfiguration.photoAspectRatio,
+                                AspectRatioStrategy.FALLBACK_RULE_AUTO,
+                            )
+                        )
+                        .build()
+
                 CameraController.IMAGE_CAPTURE
             }
 
@@ -1646,6 +1764,13 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                 // Set the quality
                 viewModel.cameraController.videoCaptureQualitySelector =
                     QualitySelector.from(cameraConfiguration.videoQuality)
+
+                viewModel.cameraController.previewResolutionSelector =
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(
+                            AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+                        )
+                        .build()
 
                 // Set the dynamic range
                 viewModel.cameraController.videoCaptureDynamicRange =
@@ -2174,6 +2299,8 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         private const val MSG_HIDE_FOCUS_RING = 1
         private const val MSG_HIDE_EXPOSURE_SLIDER = 2
         private const val MSG_ON_PINCH_TO_ZOOM = 3
+
+        private const val DOCK_TRANSLUCENT = 0x66000000
 
         // We need to return something small enough so as not to overwhelm Binder. 1MB is the
         // per-process limit across all transactions. Camera2 sets a max pixel count of 51200.

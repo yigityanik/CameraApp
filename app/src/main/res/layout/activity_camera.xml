@@ -22,7 +22,7 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
-        app:scaleType="fitCenter" />
+        app:scaleType="fitStart" />
 
     <org.lineageos.aperture.ui.views.PreviewBlurView
         android:id="@+id/previewBlurView"
@@ -123,7 +123,7 @@
         android:id="@+id/secondaryTopBarLayout"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:background="#99000000"
+        android:background="#66000000"
         android:fillViewport="true"
         android:scrollbars="none"
         android:visibility="gone"
