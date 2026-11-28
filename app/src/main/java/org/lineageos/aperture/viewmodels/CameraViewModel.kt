@@ -1160,6 +1160,49 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
         }
     }
 
+    /**
+     * Saved photo [Uri] for each [takeVideoSnapshot] call, null on failure.
+     */
+    val videoSnapshotEvents = MutableSharedFlow<Uri?>(extraBufferCapacity = 4)
+
+    fun takeVideoSnapshot() {
+        if (!cameraState.value.isRecordingVideo || !cameraController.isImageCaptureEnabled) {
+            videoSnapshotEvents.tryEmit(null)
+            return
+        }
+
+        val outputOptions = StorageUtils.getPhotoMediaStoreOutputOptions(
+            applicationContext.contentResolver,
+            ImageCapture.Metadata().apply {
+                location = this@CameraViewModel.location.value
+            },
+            "image/jpeg",
+            System.currentTimeMillis(),
+        )
+
+        cameraController.takePicture(
+            outputOptions,
+            ContextCompat.getMainExecutor(applicationContext),
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onCaptureStarted() {
+                    cameraSoundsUtils.playShutterClick()
+                }
+
+                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                    output.savedUri?.let {
+                        mediaRepository.broadcastNewPicture(it)
+                    }
+                    videoSnapshotEvents.tryEmit(output.savedUri)
+                }
+
+                override fun onError(exc: ImageCaptureException) {
+                    Log.e(LOG_TAG, "Video snapshot failed", exc)
+                    videoSnapshotEvents.tryEmit(null)
+                }
+            },
+        )
+    }
+
     fun captureVideo() {
         if (cameraState.value != CameraState.IDLE) {
             if (cameraController.isRecording) {

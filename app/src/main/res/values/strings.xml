@@ -19,6 +19,8 @@
     <string name="pro_button_description">Pro settings</string>
     <string name="shutter_button_description">Shutter</string>
     <string name="video_recording_state_button_description">Pause/resume video recording</string>
+    <string name="video_snapshot_button_description">Take a photo while recording</string>
+    <string name="video_snapshot_failed">Could not take a photo while recording</string>
     <string name="photo_hdr_off">HDR off</string>
     <string name="photo_hdr_on">HDR on</string>
 

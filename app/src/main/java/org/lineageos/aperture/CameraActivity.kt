@@ -181,6 +181,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
     private val shutterButton by lazy { findViewById<ImageButton>(R.id.shutterButton) }
     private val timerButton by lazy { findViewById<Button>(R.id.timerButton) }
     private val videoFrameRateButton by lazy { findViewById<Button>(R.id.videoFrameRateButton) }
+    private val videoSnapshotButton by lazy { findViewById<ImageButton>(R.id.videoSnapshotButton) }
     private val videoQualityButton by lazy { findViewById<Button>(R.id.videoQualityButton) }
     private val videoRecordingStateButton by lazy { findViewById<ImageButton>(R.id.videoRecordingStateButton) }
     private val videoDynamicRangeButton by lazy { findViewById<Button>(R.id.videoDynamicRangeButton) }
@@ -458,6 +459,13 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         }
         flashButton.setOnClickListener { viewModel.cycleFlashMode(false) }
         flashButton.setOnLongClickListener { viewModel.cycleFlashMode(true) }
+        videoSnapshotButton.setOnClickListener {
+            viewModel.takeVideoSnapshot()
+
+            videoSnapshotButton.animate().cancel()
+            videoSnapshotButton.alpha = 0.3f
+            videoSnapshotButton.animate().alpha(1f).setDuration(250L).start()
+        }
 
         // Observe manual focus
         viewFinder.setOnTouchListener { _, event ->
@@ -893,6 +901,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                 // Shutter button must stay enabled
                 flipCameraButton.isEnabled = cameraState == CameraState.IDLE
                 videoRecordingStateButton.isVisible = cameraState.isRecordingVideo
+                videoSnapshotButton.isVisible = cameraState.isRecordingVideo
+                galleryButtonCardView.isInvisible =
+                    cameraState.isRecordingVideo || viewModel.inSingleCaptureMode.value
 
                 // Update camera mode selector
                 cameraModeSelectorLayout.setCameraState(cameraState)
@@ -1360,6 +1371,16 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         }
 
         launch {
+            viewModel.videoSnapshotEvents.collect { uri ->
+                if (uri == null) {
+                    Toast.makeText(
+                        this@CameraActivity, R.string.video_snapshot_failed, Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+
+        launch {
             viewModel.isVideoMicButtonEnabled.collectLatest { isVideoMicButtonEnabled ->
                 micButton.isEnabled = isVideoMicButtonEnabled
             }
@@ -1635,7 +1656,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                         }
                     }
 
-                CameraController.VIDEO_CAPTURE
+                CameraController.VIDEO_CAPTURE or CameraController.IMAGE_CAPTURE
             }
 
             is CameraConfiguration.Qr -> {

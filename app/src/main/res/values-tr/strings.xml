@@ -16,6 +16,8 @@
     <string name="pro_button_description">Pro ayarları</string>
     <string name="shutter_button_description">Deklanşör</string>
     <string name="video_recording_state_button_description">Video kaydını duraklat/devam ettir</string>
+    <string name="video_snapshot_button_description">Kayıt sırasında fotoğraf çek</string>
+    <string name="video_snapshot_failed">Kayıt sırasında fotoğraf çekilemedi</string>
     <string name="photo_hdr_off">HDR kapalı</string>
     <string name="photo_hdr_on">HDR açık</string>
     <string name="timer_off">ZAMANLAYICI KAPALI</string>
