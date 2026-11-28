@@ -457,7 +457,12 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         }
 
         // Set secondary top bar button callbacks
-        aspectRatioButton.setOnClickListener { viewModel.cyclePhotoAspectRatio() }
+        aspectRatioButton.setOnClickListener {
+            when (viewModel.cameraMode.value) {
+                CameraMode.VIDEO -> viewModel.cycleVideoAspectRatio()
+                else -> viewModel.cyclePhotoAspectRatio()
+            }
+        }
         videoQualityButton.setOnClickListener { viewModel.cycleVideoQuality() }
         videoFrameRateButton.setOnClickListener { viewModel.cycleVideoFrameRate() }
         videoDynamicRangeButton.setOnClickListener { viewModel.cycleVideoDynamicRange() }
@@ -845,6 +850,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
             }
 
             aspectChromeAnimator?.cancel()
+            if (animate && !legacyHsrBound) {
+                fadeOutLegacyPreview()
+            }
             if (!animate) {
                 frame(1f)
                 return@post
@@ -938,9 +946,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
             combine(
                 viewModel.cameraConfiguration,
                 viewModel.legacyHsrActive,
-            ) { cameraConfiguration, legacyHsrActive ->
-                cameraConfiguration to legacyHsrActive
-            }.collectLatest { (cameraConfiguration, legacyHsrActive) ->
+                viewModel.videoAspect43,
+                ::Triple,
+            ).collectLatest { (cameraConfiguration, legacyHsrActive, videoAspect43) ->
                 val eligible = LegacyHsr.eligible(cameraConfiguration)
                 if (legacyHsrActive && !eligible) {
                     viewModel.disableLegacyHsr()
@@ -949,6 +957,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
 
                 val legacyFps = when {
                     legacyHsrActive -> 60
+                    eligible && videoAspect43 -> 30
                     eligible && (cameraConfiguration as CameraConfiguration.Video)
                         .enableVideoStabilization
                             && (cameraConfiguration.videoFrameRate?.value ?: 30) == 30 -> 30
@@ -960,8 +969,14 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                     val vidhance = cameraConfiguration.enableVideoStabilization
                     val changed = legacyHsrSession.fps != legacyFps
                             || legacyHsrSession.vidhance != vidhance
+                            || legacyHsrSession.aspect43 != videoAspect43
                     legacyHsrSession.fps = legacyFps
                     legacyHsrSession.vidhance = vidhance
+                    legacyHsrSession.aspect43 = videoAspect43
+
+                    legacyViewFinder.updateLayoutParams<ConstraintLayout.LayoutParams> {
+                        dimensionRatio = if (videoAspect43) "H,3:4" else "H,9:16"
+                    }
 
                     if (!legacyHsrBound) {
                         bindLegacyHsr()
@@ -985,6 +1000,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
 
                 // Update secondary top bar buttons
                 aspectRatioButton.isVisible = cameraMode != CameraMode.VIDEO
+                        || LegacyHsr.isSupported
                 videoQualityButton.isVisible = cameraMode == CameraMode.VIDEO
                 photoHdrButton.isVisible = cameraMode == CameraMode.PHOTO
                         && boundCameraConfiguration?.camera?.supportsSceneHdr != false
@@ -1439,21 +1455,41 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         }
 
         launch {
-            combine(viewModel.cameraMode, viewModel.photoAspectRatio) { cameraMode, photoAspectRatio ->
-                cameraMode == CameraMode.PHOTO && photoAspectRatio == AspectRatio.RATIO_4_3
+            combine(
+                viewModel.cameraMode,
+                viewModel.photoAspectRatio,
+                viewModel.videoAspect43,
+            ) { cameraMode, photoAspectRatio, videoAspect43 ->
+                when (cameraMode) {
+                    CameraMode.PHOTO -> photoAspectRatio == AspectRatio.RATIO_4_3
+                    CameraMode.VIDEO -> videoAspect43 && LegacyHsr.isSupported
+                    else -> false
+                }
             }.collectLatest {
                 applyAspectChrome(it)
             }
         }
 
         launch {
-            viewModel.photoAspectRatio.collectLatest { photoAspectRatio ->
+            combine(
+                viewModel.photoAspectRatio,
+                viewModel.cameraMode,
+                viewModel.videoAspect43,
+                ::Triple,
+            ).collectLatest { (photoAspectRatio, cameraMode, videoAspect43) ->
                 // Update secondary bar buttons
                 aspectRatioButton.setText(
-                    when (photoAspectRatio) {
-                        AspectRatio.RATIO_4_3 -> R.string.aspect_ratio_4_3
-                        AspectRatio.RATIO_16_9 -> R.string.aspect_ratio_16_9
-                        else -> throw Exception("Unknown aspect ratio $photoAspectRatio")
+                    when (cameraMode) {
+                        CameraMode.VIDEO -> when (videoAspect43) {
+                            true -> R.string.aspect_ratio_4_3
+                            false -> R.string.aspect_ratio_16_9
+                        }
+
+                        else -> when (photoAspectRatio) {
+                            AspectRatio.RATIO_4_3 -> R.string.aspect_ratio_4_3
+                            AspectRatio.RATIO_16_9 -> R.string.aspect_ratio_16_9
+                            else -> throw Exception("Unknown aspect ratio $photoAspectRatio")
+                        }
                     }
                 )
             }

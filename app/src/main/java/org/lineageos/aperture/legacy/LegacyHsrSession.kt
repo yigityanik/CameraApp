@@ -27,6 +27,7 @@ class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextur
 
     var fps = 60
     var vidhance = true
+    var aspect43 = false
 
     var onEvent: ((Event) -> Unit)? = null
     var onFirstFrame: (() -> Unit)? = null
@@ -50,8 +51,9 @@ class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextur
     private var lastExposureEval = 0L
     private val frameDeltas = ArrayDeque<Long>()
 
-    private val videoWidth get() = 1920
-    private val videoHeight get() = 1080
+    private var size43 = SIZE_4_3
+    private val videoWidth get() = if (aspect43) size43.first else 1920
+    private val videoHeight get() = if (aspect43) size43.second else 1080
 
     val isRecording get() = recorder.isRecording
     val isActive get() = active
@@ -135,6 +137,10 @@ class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextur
             awaitingFirstFrame = true
             fitCenter()
         } catch (e: Exception) {
+            if (useFallback43Size()) {
+                openAndPreview(surfaceTexture)
+                return
+            }
             Log.e(TAG, "Failed to start preview", e)
             try {
                 recorder.close()
@@ -143,6 +149,15 @@ class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextur
             opened = false
             reopenSoon(1500)
         }
+    }
+
+    private fun useFallback43Size(): Boolean {
+        if (!aspect43 || size43 == SIZE_4_3_FALLBACK) {
+            return false
+        }
+        Log.w(TAG, "${size43.first}x${size43.second} refused, using fallback 4:3 size")
+        size43 = SIZE_4_3_FALLBACK
+        return true
     }
 
     private fun fitCenter() {
@@ -190,9 +205,17 @@ class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextur
                     exposureCapped = true
                 }
             }
-            recorder.startRecording(
-                requireNotNull(pfd).fileDescriptor, recorder.cameraInfo().orientation
-            )
+            val fd = requireNotNull(pfd).fileDescriptor
+            val orientation = recorder.cameraInfo().orientation
+            try {
+                recorder.startRecording(fd, orientation)
+            } catch (e: Exception) {
+                if (!useFallback43Size()) {
+                    throw e
+                }
+                texture?.surfaceTexture?.let { recorder.startPreview(it, previewConfig(), 90) }
+                recorder.startRecording(fd, orientation)
+            }
             startedAt = SystemClock.elapsedRealtime()
             pausedTotal = 0L
             paused = false
@@ -363,5 +386,8 @@ class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextur
         private const val EXPOSURE_CAP_ISO = 110
 
         private const val VIDHANCE_LATENCY_FRAMES = 32
+
+        private val SIZE_4_3 = 1440 to 1080
+        private val SIZE_4_3_FALLBACK = 1280 to 960
     }
 }

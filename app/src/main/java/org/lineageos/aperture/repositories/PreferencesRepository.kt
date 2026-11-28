@@ -128,6 +128,14 @@ class PreferencesRepository(
     ).asPreferenceHolder()
 
     /**
+     * Whether video should be recorded in 4:3 through the HAL1 path.
+     */
+    val videoAspectRatio43 = primitivePreference(
+        key = "video_aspect_ratio_4_3",
+        defaultValue = false,
+    ).asPreferenceHolder()
+
+    /**
      * Whether the HAL HDR scene mode should be used for photos.
      */
     val photoHdr = primitivePreference(

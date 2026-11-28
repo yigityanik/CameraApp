@@ -850,6 +850,24 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
 
     fun disableLegacyHsr() = setLegacyHsrActive(false)
 
+    /**
+     * Whether video is recorded in 4:3 instead of 16:9.
+     */
+    val videoAspect43 = MutableStateFlow(preferencesRepository.videoAspectRatio43.value)
+
+    fun cycleVideoAspectRatio() {
+        if (cameraState.value != CameraState.IDLE) {
+            return
+        }
+
+        videoAspect43.value = !videoAspect43.value
+        preferencesRepository.videoAspectRatio43.value = videoAspect43.value
+
+        if (videoAspect43.value) {
+            setLegacyHsrActive(false)
+        }
+    }
+
     private fun onLegacyHsrEvent(event: LegacyHsrSession.Event) {
         when (event) {
             LegacyHsrSession.Event.Start -> cameraState.value = CameraState.RECORDING_VIDEO
@@ -1607,7 +1625,7 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
             return
         }
 
-        if (LegacyHsr.shouldOffer(_cameraConfiguration.value)) {
+        if (!videoAspect43.value && LegacyHsr.shouldOffer(_cameraConfiguration.value)) {
             setLegacyHsrActive(true)
             return
         }
