@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import android.view.TextureView
+import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -35,6 +36,7 @@ class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextur
     private var active = false
     private var paused = false
     private var awaitingFirstFrame = false
+    private var stopPending = false
 
     private var pfd: ParcelFileDescriptor? = null
     private var uri: Uri? = null
@@ -204,13 +206,28 @@ class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextur
     }
 
     fun stopRecording(immediate: Boolean = false) {
-        if (!recorder.isRecording) {
+        if (!recorder.isRecording || stopPending) {
             return
         }
-        recorder.stopRecording()
-        finishRecording(success = true)
-        if (!immediate) {
-            restartPreview()
+
+        val stop = Runnable {
+            stopPending = false
+            if (!recorder.isRecording) {
+                return@Runnable
+            }
+            recorder.stopRecording()
+            finishRecording(success = true)
+            if (!immediate) {
+                restartPreview()
+            }
+        }
+
+        val view = texture
+        if (vidhance && !immediate && !paused && view != null) {
+            stopPending = true
+            view.postDelayed(stop, VIDHANCE_LATENCY_FRAMES * 1000L / fps + 100L)
+        } else {
+            stop.run()
         }
     }
 
@@ -245,6 +262,9 @@ class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextur
 
         savedUri?.let {
             if (success) {
+                if (vidhance) {
+                    trimAudioTail(it)
+                }
                 context.contentResolver.update(
                     it,
                     ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) },
@@ -257,6 +277,18 @@ class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextur
         }
 
         onEvent?.invoke(Event.Finalize(if (success) savedUri else null))
+    }
+
+    private fun trimAudioTail(uri: Uri) {
+        try {
+            context.contentResolver.openFileDescriptor(uri, "rw")?.use { fd ->
+                RandomAccessFile("/proc/self/fd/${fd.fd}", "rw").use {
+                    Mp4TailTrim.trimAudioToVideo(it.channel)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to trim the audio tail", e)
+        }
     }
 
     private fun updateExposureCap() {
@@ -329,5 +361,7 @@ class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextur
         private const val TAG = "LegacyHsrSession"
 
         private const val EXPOSURE_CAP_ISO = 110
+
+        private const val VIDHANCE_LATENCY_FRAMES = 32
     }
 }
