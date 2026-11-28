@@ -1,0 +1,333 @@
+package org.lineageos.aperture.legacy
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.util.Log
+import android.view.TextureView
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class LegacyHsrSession(private val context: Context) : TextureView.SurfaceTextureListener {
+    sealed interface Event {
+        data object Start : Event
+        data object Pause : Event
+        data object Resume : Event
+        data class Finalize(val uri: Uri?) : Event
+    }
+
+    private val recorder = LegacyHsrRecorder()
+
+    var fps = 60
+    var vidhance = true
+
+    var onEvent: ((Event) -> Unit)? = null
+    var onFirstFrame: (() -> Unit)? = null
+
+    private var texture: TextureView? = null
+    private var opened = false
+    private var active = false
+    private var paused = false
+    private var awaitingFirstFrame = false
+
+    private var pfd: ParcelFileDescriptor? = null
+    private var uri: Uri? = null
+    private var startedAt = 0L
+    private var pausedTotal = 0L
+    private var pauseStart = 0L
+
+    private var exposureCapped = false
+    private var lastExposureSwitch = 0L
+    private var lastFrameTimestamp = 0L
+    private var lastExposureEval = 0L
+    private val frameDeltas = ArrayDeque<Long>()
+
+    private val videoWidth get() = 1920
+    private val videoHeight get() = 1080
+
+    val isRecording get() = recorder.isRecording
+    val isActive get() = active
+
+    val recordedNanos: Long
+        get() {
+            if (!recorder.isRecording) {
+                return 0L
+            }
+            val now = SystemClock.elapsedRealtime()
+            val pausedTime = pausedTotal + if (paused) now - pauseStart else 0L
+            return (now - startedAt - pausedTime) * 1_000_000L
+        }
+
+    init {
+        recorder.onCameraLost = {
+            opened = false
+            if (uri != null) {
+                finishRecording(success = false)
+            }
+            reopenSoon()
+        }
+    }
+
+    fun attach(view: TextureView) {
+        texture = view
+        view.surfaceTextureListener = this
+        active = true
+        reopenSoon(300)
+    }
+
+    fun detach() {
+        active = false
+        texture?.removeCallbacks(reopen)
+        if (recorder.isRecording) {
+            stopRecording(immediate = true)
+        }
+        recorder.close()
+        opened = false
+    }
+
+    private val reopen = Runnable {
+        val view = texture ?: return@Runnable
+        if (active && !opened && view.isAvailable) {
+            openAndPreview(view.surfaceTexture!!)
+        }
+    }
+
+    private fun reopenSoon(delayMs: Long = 600) {
+        texture?.let {
+            it.removeCallbacks(reopen)
+            it.postDelayed(reopen, delayMs)
+        }
+    }
+
+    fun restartPreview() {
+        if (!active || recorder.isRecording) {
+            return
+        }
+        texture?.surfaceTexture?.let { openAndPreview(it) }
+    }
+
+    private fun previewConfig() = LegacyHsrRecorder.Config(
+        width = videoWidth,
+        height = videoHeight,
+        fps = fps,
+        vidhance = vidhance,
+    )
+
+    private fun openAndPreview(surfaceTexture: SurfaceTexture) {
+        try {
+            if (!opened) {
+                recorder.open()
+                opened = true
+            }
+            recorder.startPreview(surfaceTexture, previewConfig(), 90)
+            exposureCapped = false
+            lastFrameTimestamp = 0L
+            frameDeltas.clear()
+            lastExposureSwitch = SystemClock.elapsedRealtime()
+            awaitingFirstFrame = true
+            fitCenter()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start preview", e)
+            try {
+                recorder.close()
+            } catch (_: Exception) {
+            }
+            opened = false
+            reopenSoon(1500)
+        }
+    }
+
+    private fun fitCenter() {
+        val view = texture ?: return
+        view.post {
+            val viewWidth = view.width.toFloat()
+            val viewHeight = view.height.toFloat()
+            if (viewWidth == 0f || viewHeight == 0f) {
+                return@post
+            }
+            val contentWidth = videoHeight.toFloat()
+            val contentHeight = videoWidth.toFloat()
+            val scale = minOf(viewWidth / contentWidth, viewHeight / contentHeight)
+            view.setTransform(Matrix().apply {
+                setScale(
+                    contentWidth * scale / viewWidth,
+                    contentHeight * scale / viewHeight,
+                    viewWidth / 2f,
+                    viewHeight / 2f
+                )
+            })
+        }
+    }
+
+    fun startRecording(): Boolean {
+        if (!opened || recorder.isRecording) {
+            return false
+        }
+
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, "VID_${timestamp()}.mp4")
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "DCIM/Camera")
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        val contentResolver = context.contentResolver
+        uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+        pfd = uri?.let { contentResolver.openFileDescriptor(it, "rw") }
+
+        return try {
+            if (fps > 30 && !exposureCapped
+                && (recorder.currentIso() ?: Int.MAX_VALUE) > EXPOSURE_CAP_ISO
+            ) {
+                if (recorder.setExposureTimeMs(1000.0 / fps - 0.3)) {
+                    exposureCapped = true
+                }
+            }
+            recorder.startRecording(
+                requireNotNull(pfd).fileDescriptor, recorder.cameraInfo().orientation
+            )
+            startedAt = SystemClock.elapsedRealtime()
+            pausedTotal = 0L
+            paused = false
+            onEvent?.invoke(Event.Start)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start recording", e)
+            finishRecording(success = false)
+            false
+        }
+    }
+
+    fun stopRecording(immediate: Boolean = false) {
+        if (!recorder.isRecording) {
+            return
+        }
+        recorder.stopRecording()
+        finishRecording(success = true)
+        if (!immediate) {
+            restartPreview()
+        }
+    }
+
+    fun pause() {
+        if (!recorder.isRecording || paused) {
+            return
+        }
+        if (recorder.pause()) {
+            paused = true
+            pauseStart = SystemClock.elapsedRealtime()
+            onEvent?.invoke(Event.Pause)
+        }
+    }
+
+    fun resume() {
+        if (!recorder.isRecording || !paused) {
+            return
+        }
+        if (recorder.resume()) {
+            pausedTotal += SystemClock.elapsedRealtime() - pauseStart
+            paused = false
+            onEvent?.invoke(Event.Resume)
+        }
+    }
+
+    private fun finishRecording(success: Boolean) {
+        pfd?.close()
+        pfd = null
+        val savedUri = uri
+        uri = null
+        paused = false
+
+        savedUri?.let {
+            if (success) {
+                context.contentResolver.update(
+                    it,
+                    ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) },
+                    null,
+                    null
+                )
+            } else {
+                context.contentResolver.delete(it, null, null)
+            }
+        }
+
+        onEvent?.invoke(Event.Finalize(if (success) savedUri else null))
+    }
+
+    private fun updateExposureCap() {
+        if (fps <= 30 || recorder.isRecording || frameDeltas.size < 20) {
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastExposureSwitch < 1500) {
+            return
+        }
+        val frameMs = frameDeltas.sorted()[frameDeltas.size / 4] / 1e6
+        val targetMs = 1000.0 / fps
+        if (!exposureCapped && frameMs > targetMs + 1.2) {
+            if (recorder.setExposureTimeMs(targetMs - 0.3)) {
+                exposureCapped = true
+                lastExposureSwitch = now
+                frameDeltas.clear()
+            }
+        } else if (exposureCapped
+            && (recorder.currentIso() ?: Int.MAX_VALUE) <= EXPOSURE_CAP_ISO
+        ) {
+            if (recorder.setExposureTimeMs(null)) {
+                exposureCapped = false
+                lastExposureSwitch = now
+                frameDeltas.clear()
+            }
+        }
+    }
+
+    override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) =
+        reopenSoon(300)
+
+    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) =
+        fitCenter()
+
+    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+        if (recorder.isRecording) {
+            stopRecording(immediate = true)
+        }
+        recorder.close()
+        opened = false
+        return true
+    }
+
+    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+        if (awaitingFirstFrame) {
+            awaitingFirstFrame = false
+            texture?.post { onFirstFrame?.invoke() }
+        }
+
+        val timestamp = st.timestamp
+        if (lastFrameTimestamp != 0L && timestamp > lastFrameTimestamp) {
+            frameDeltas.addLast(timestamp - lastFrameTimestamp)
+            if (frameDeltas.size > 60) {
+                frameDeltas.removeFirst()
+            }
+        }
+        lastFrameTimestamp = timestamp
+
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastExposureEval >= 1000) {
+            lastExposureEval = now
+            updateExposureCap()
+        }
+    }
+
+    private fun timestamp() = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+
+    companion object {
+        private const val TAG = "LegacyHsrSession"
+
+        private const val EXPOSURE_CAP_ISO = 110
+    }
+}

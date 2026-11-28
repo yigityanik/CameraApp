@@ -120,6 +120,14 @@ class PreferencesRepository(
     ).asPreferenceHolder()
 
     /**
+     * Whether 60 FPS video should be recorded through the HAL1 HSR path.
+     */
+    val videoLegacyHsr = primitivePreference(
+        key = "video_legacy_hsr",
+        defaultValue = false,
+    ).asPreferenceHolder()
+
+    /**
      * Whether the HAL HDR scene mode should be used for photos.
      */
     val photoHdr = primitivePreference(

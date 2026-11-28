@@ -68,6 +68,8 @@ import org.lineageos.aperture.ext.nextPowerOfTwo
 import org.lineageos.aperture.ext.previous
 import org.lineageos.aperture.ext.previousPowerOfTwo
 import org.lineageos.aperture.ext.thermalStatusFlow
+import org.lineageos.aperture.legacy.LegacyHsr
+import org.lineageos.aperture.legacy.LegacyHsrSession
 import org.lineageos.aperture.models.Camera
 import org.lineageos.aperture.models.CameraConfiguration
 import org.lineageos.aperture.models.CameraFacing
@@ -736,6 +738,7 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
                 ] ?: error("Video quality not supported")
 
                 videoQualityInfo.supportedFrameRates.size > 1
+                        || LegacyHsr.shouldOffer(cameraConfiguration)
             }
 
             else -> false
@@ -819,6 +822,76 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
      * Video record event.
      */
     val videoRecordEvent = MutableSharedFlow<VideoRecordEvent>()
+
+    /**
+     * Whether 60 FPS video is recorded through the HAL1 HSR path.
+     */
+    val legacyHsrActive = MutableStateFlow(preferencesRepository.videoLegacyHsr.value)
+
+    /**
+     * HAL1 session, set by the activity.
+     */
+    var legacyHsrSession: LegacyHsrSession? = null
+        private set
+
+    val legacyHsrEvents = MutableSharedFlow<LegacyHsrSession.Event>(extraBufferCapacity = 8)
+
+    fun attachLegacyHsrSession(session: LegacyHsrSession?) {
+        legacyHsrSession = session
+        session?.onEvent = { event ->
+            viewModelScope.launch { onLegacyHsrEvent(event) }
+        }
+    }
+
+    private fun setLegacyHsrActive(active: Boolean) {
+        legacyHsrActive.value = active
+        preferencesRepository.videoLegacyHsr.value = active
+    }
+
+    fun disableLegacyHsr() = setLegacyHsrActive(false)
+
+    private fun onLegacyHsrEvent(event: LegacyHsrSession.Event) {
+        when (event) {
+            LegacyHsrSession.Event.Start -> cameraState.value = CameraState.RECORDING_VIDEO
+            LegacyHsrSession.Event.Pause -> cameraState.value = CameraState.RECORDING_VIDEO_PAUSED
+            LegacyHsrSession.Event.Resume -> cameraState.value = CameraState.RECORDING_VIDEO
+            is LegacyHsrSession.Event.Finalize -> {
+                cameraSoundsUtils.playStopVideoRecording()
+                event.uri?.let {
+                    if (!inSingleCaptureMode.value) {
+                        mediaRepository.broadcastNewVideo(it)
+                    }
+                }
+                cameraState.value = CameraState.IDLE
+            }
+        }
+        legacyHsrEvents.tryEmit(event)
+    }
+
+    private fun captureLegacyHsrVideo(session: LegacyHsrSession) {
+        if (cameraState.value != CameraState.IDLE) {
+            if (session.isRecording) {
+                session.stopRecording()
+            }
+            return
+        }
+
+        cameraState.value = CameraState.PRE_RECORDING_VIDEO
+        videoRecordingDuration.value = 0L
+
+        val delayTime = if (cameraSoundsUtils.playStartVideoRecording()) 500L else 0L
+        viewModelScope.launch {
+            delay(delayTime)
+            if (!session.startRecording()) {
+                cameraState.value = CameraState.IDLE
+                return@launch
+            }
+            while (session.isRecording) {
+                videoRecordingDuration.value = session.recordedNanos
+                delay(250)
+            }
+        }
+    }
 
     // QR
 
@@ -1204,6 +1277,11 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
     }
 
     fun captureVideo() {
+        legacyHsrSession?.takeIf { it.isActive }?.let {
+            captureLegacyHsrVideo(it)
+            return
+        }
+
         if (cameraState.value != CameraState.IDLE) {
             if (cameraController.isRecording) {
                 // Stop the current recording session.
@@ -1279,6 +1357,15 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
     }
 
     fun onVideoRecordingStateButtonPress() {
+        legacyHsrSession?.takeIf { it.isActive }?.let {
+            when (cameraState.value) {
+                CameraState.RECORDING_VIDEO -> it.pause()
+                CameraState.RECORDING_VIDEO_PAUSED -> it.resume()
+                else -> {}
+            }
+            return
+        }
+
         when (cameraState.value) {
             CameraState.RECORDING_VIDEO -> videoRecording.value?.pause()
             CameraState.RECORDING_VIDEO_PAUSED -> videoRecording.value?.resume()
@@ -1507,7 +1594,28 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
     /**
      * Cycle the video frame rate.
      */
-    fun cycleVideoFrameRate() =
+    fun cycleVideoFrameRate() {
+        if (legacyHsrActive.value) {
+            setLegacyHsrActive(false)
+            updateConfiguration<CameraConfiguration.Video> { cameraConfiguration ->
+                val frameRate = cameraConfiguration.camera.supportedVideoQualities[
+                    cameraConfiguration.videoQuality
+                ]?.supportedFrameRates?.minOrNull()
+                preferencesRepository.videoFrameRate.value = frameRate
+                cameraConfiguration.copy(videoFrameRate = frameRate)
+            }
+            return
+        }
+
+        if (LegacyHsr.shouldOffer(_cameraConfiguration.value)) {
+            setLegacyHsrActive(true)
+            return
+        }
+
+        cycleCameraXVideoFrameRate()
+    }
+
+    private fun cycleCameraXVideoFrameRate() =
         updateConfiguration<CameraConfiguration.Video> { cameraConfiguration ->
             val videoQualityInfo = cameraConfiguration.camera.supportedVideoQualities[
                 cameraConfiguration.videoQuality

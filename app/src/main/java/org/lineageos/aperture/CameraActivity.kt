@@ -35,6 +35,7 @@ import android.util.Log
 import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.TextureView
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
@@ -110,6 +111,8 @@ import org.lineageos.aperture.ext.slideFromTop
 import org.lineageos.aperture.ext.smoothRotate
 import org.lineageos.aperture.ext.transform
 import org.lineageos.aperture.ext.updateBarsVisibility
+import org.lineageos.aperture.legacy.LegacyHsr
+import org.lineageos.aperture.legacy.LegacyHsrSession
 import org.lineageos.aperture.models.AssistantIntent
 import org.lineageos.aperture.models.CameraConfiguration
 import org.lineageos.aperture.models.CameraFacing
@@ -177,6 +180,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
     private val gridView by lazy { findViewById<GridView>(R.id.gridView) }
     private val islandView by lazy { findViewById<IslandView>(R.id.islandView) }
     private val lensSelectorLayout by lazy { findViewById<LensSelectorLayout>(R.id.lensSelectorLayout) }
+    private val legacyViewFinder by lazy { findViewById<TextureView>(R.id.legacyViewFinder) }
     private val levelerView by lazy { findViewById<LevelerView>(R.id.levelerView) }
     private val mainLayout by lazy { findViewById<ConstraintLayout>(R.id.mainLayout) }
     private val micButton by lazy { findViewById<Button>(R.id.micButton) }
@@ -501,6 +505,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
             secondaryTopBarLayout.hideToTop()
         }
         mainLayout.setOnClickListener { secondaryTopBarLayout.hideToTop() }
+        legacyViewFinder.setOnClickListener { secondaryTopBarLayout.hideToTop() }
 
         // Observe preview stream state
         viewFinder.previewStreamState.observe(this) {
@@ -512,6 +517,8 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
 
                     // Hide preview blur
                     previewBlurView.isVisible = false
+
+                    fadeOutLegacyPreview()
 
                     // Issue capture if requested via assistant
                     if ((launchedViaVoiceIntent || assistantIntent?.cameraOpenOnly != null)
@@ -696,7 +703,103 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
     }
 
     private val previewViews
-        get() = listOf(viewFinder, previewBlurView)
+        get() = listOf(viewFinder, legacyViewFinder, previewBlurView)
+
+    private val legacyHsrSession by lazy {
+        LegacyHsrSession(this).also {
+            it.onFirstFrame = { revealLegacyPreview() }
+            viewModel.attachLegacyHsrSession(it)
+        }
+    }
+    private var legacyHsrBound = false
+    private var legacyFadeOutPending = false
+
+    private fun bindLegacyHsr() {
+        if (legacyHsrBound) {
+            return
+        }
+        legacyHsrBound = true
+        legacyFadeOutPending = false
+
+        if (!legacyViewFinder.isVisible || legacyViewFinder.alpha < 1f) {
+            previewBlurView.freeze()
+            previewBlurView.alpha = 1f
+            previewBlurView.isVisible = true
+            legacyViewFinder.animate().cancel()
+            legacyViewFinder.alpha = 0f
+        }
+
+        viewModel.cameraController.unbind()
+        legacyViewFinder.isVisible = true
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            legacyHsrSession.attach(legacyViewFinder)
+        }
+    }
+
+    private fun unbindLegacyHsr() {
+        if (!legacyHsrBound) {
+            return
+        }
+        legacyHsrBound = false
+        legacyHsrSession.detach()
+
+        viewFinder.isVisible = true
+        legacyFadeOutPending = legacyViewFinder.isVisible && legacyViewFinder.alpha > 0f
+        if (!legacyFadeOutPending) {
+            legacyViewFinder.isVisible = false
+        }
+        legacyViewFinder.postDelayed({ fadeOutLegacyPreview() }, 1200L)
+    }
+
+    private fun revealLegacyPreview() {
+        if (!legacyHsrBound) {
+            return
+        }
+        gridView.alpha = 1f
+
+        legacyViewFinder.animate().cancel()
+        legacyViewFinder.animate().alpha(1f).setDuration(200L).withEndAction {
+            viewFinder.isInvisible = true
+        }.start()
+
+        if (previewBlurView.isVisible) {
+            previewBlurView.animate().cancel()
+            previewBlurView.animate().alpha(0f).setDuration(200L).withEndAction {
+                previewBlurView.isVisible = false
+                previewBlurView.alpha = 1f
+            }.start()
+        }
+    }
+
+    private fun fadeOutLegacyPreview() {
+        if (!legacyFadeOutPending) {
+            return
+        }
+        legacyFadeOutPending = false
+
+        legacyViewFinder.animate().cancel()
+        legacyViewFinder.animate().alpha(0f).setDuration(200L).withEndAction {
+            if (!legacyHsrBound) {
+                legacyViewFinder.isVisible = false
+            }
+        }.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+
+        if (legacyHsrBound) {
+            legacyHsrSession.attach(legacyViewFinder)
+        }
+    }
+
+    override fun onPause() {
+        if (legacyHsrBound) {
+            legacyHsrSession.detach()
+        }
+
+        super.onPause()
+    }
 
     private var aspectChromeIs43: Boolean? = null
     private var aspectChromeAnimator: ValueAnimator? = null
@@ -756,6 +859,8 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
     }
 
     override fun onDestroy() {
+        viewModel.attachLegacyHsrSession(null)
+
         // Detach CameraController from ScreenFlashView
         screenFlashView.setController(null)
 
@@ -830,8 +935,46 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         }
 
         launch {
-            viewModel.cameraConfiguration.collectLatest { cameraConfiguration ->
-                bindCameraUseCases(cameraConfiguration)
+            combine(
+                viewModel.cameraConfiguration,
+                viewModel.legacyHsrActive,
+            ) { cameraConfiguration, legacyHsrActive ->
+                cameraConfiguration to legacyHsrActive
+            }.collectLatest { (cameraConfiguration, legacyHsrActive) ->
+                val eligible = LegacyHsr.eligible(cameraConfiguration)
+                if (legacyHsrActive && !eligible) {
+                    viewModel.disableLegacyHsr()
+                    return@collectLatest
+                }
+
+                val legacyFps = when {
+                    legacyHsrActive -> 60
+                    eligible && (cameraConfiguration as CameraConfiguration.Video)
+                        .enableVideoStabilization
+                            && (cameraConfiguration.videoFrameRate?.value ?: 30) == 30 -> 30
+                    else -> null
+                }
+
+                if (legacyFps != null) {
+                    cameraConfiguration as CameraConfiguration.Video
+                    val vidhance = cameraConfiguration.enableVideoStabilization
+                    val changed = legacyHsrSession.fps != legacyFps
+                            || legacyHsrSession.vidhance != vidhance
+                    legacyHsrSession.fps = legacyFps
+                    legacyHsrSession.vidhance = vidhance
+
+                    if (!legacyHsrBound) {
+                        bindLegacyHsr()
+                    } else if (changed) {
+                        legacyHsrSession.restartPreview()
+                    }
+                } else {
+                    unbindLegacyHsr()
+                    bindCameraUseCases(cameraConfiguration)
+                    if (legacyFadeOutPending) {
+                        previewBlurView.isVisible = false
+                    }
+                }
             }
         }
 
@@ -1389,11 +1532,48 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         }
 
         launch {
-            viewModel.videoFrameRate.collectLatest { videoFrameRate ->
+            combine(
+                viewModel.videoFrameRate,
+                viewModel.legacyHsrActive,
+            ) { videoFrameRate, legacyHsrActive ->
+                videoFrameRate to legacyHsrActive
+            }.collectLatest { (videoFrameRate, legacyHsrActive) ->
                 // Update secondary bar buttons
-                videoFrameRateButton.text = videoFrameRate?.let {
-                    resources.getString(R.string.video_framerate_value, it.value)
-                } ?: resources.getString(R.string.video_framerate_auto)
+                videoFrameRateButton.text = when (legacyHsrActive) {
+                    true -> resources.getString(R.string.video_framerate_value, 60)
+                    false -> videoFrameRate?.let {
+                        resources.getString(R.string.video_framerate_value, it.value)
+                    } ?: resources.getString(R.string.video_framerate_auto)
+                }
+            }
+        }
+
+        launch {
+            viewModel.legacyHsrEvents.collect { event ->
+                when (event) {
+                    LegacyHsrSession.Event.Start -> startVideoRecordingStateAnimation(
+                        VideoRecordingStateAnimation.Init
+                    )
+
+                    LegacyHsrSession.Event.Pause -> startVideoRecordingStateAnimation(
+                        VideoRecordingStateAnimation.ResumeToPause
+                    )
+
+                    LegacyHsrSession.Event.Resume -> startVideoRecordingStateAnimation(
+                        VideoRecordingStateAnimation.PauseToResume
+                    )
+
+                    is LegacyHsrSession.Event.Finalize -> {
+                        startShutterAnimation(ShutterAnimation.VideoEnd)
+                        event.uri?.let {
+                            if (!viewModel.inSingleCaptureMode.value) {
+                                onCapturedMedia(it)
+                            } else {
+                                openCapturePreview(it, MediaType.VIDEO)
+                            }
+                        }
+                    }
+                }
             }
         }
 
