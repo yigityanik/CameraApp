@@ -8,7 +8,7 @@ package {
 }
 
 android_app {
-    name: "Aperture",
+    name: "CameraApp",
 
     srcs: ["src/main/java/**/*.kt"],
     resource_dirs: ["src/main/res"],
@@ -17,15 +17,23 @@ android_app {
     sdk_version: "36",
     product_specific: true,
 
-    overrides: ["Camera2"],
+    overrides: [
+        "Aperture",
+        "Camera2",
+    ],
 
     use_embedded_native_libs: true,
+
+    aaptflags: [
+        "--rename-manifest-package",
+        "com.yigityanik.cameraapp",
+    ],
 
     required: [
         "ApertureFrameworksBaseOverlay",
         "ApertureLensLauncher",
-        "initial-package-stopped-states-org.lineageos.aperture",
-        "preinstalled-packages-org.lineageos.aperture",
+        "initial-package-stopped-states-com.yigityanik.cameraapp",
+        "preinstalled-packages-com.yigityanik.cameraapp",
     ],
 
     static_libs: [
@@ -73,17 +81,17 @@ android_app {
 }
 
 prebuilt_etc {
-    name: "initial-package-stopped-states-org.lineageos.aperture",
+    name: "initial-package-stopped-states-com.yigityanik.cameraapp",
     product_specific: true,
     sub_dir: "sysconfig",
-    src: "initial-package-stopped-states-org.lineageos.aperture.xml",
+    src: "initial-package-stopped-states-com.yigityanik.cameraapp.xml",
     filename_from_src: true,
 }
 
 prebuilt_etc {
-    name: "preinstalled-packages-org.lineageos.aperture",
+    name: "preinstalled-packages-com.yigityanik.cameraapp",
     product_specific: true,
     sub_dir: "sysconfig",
-    src: "preinstalled-packages-org.lineageos.aperture.xml",
+    src: "preinstalled-packages-com.yigityanik.cameraapp.xml",
     filename_from_src: true,
 }

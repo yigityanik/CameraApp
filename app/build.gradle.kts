@@ -18,7 +18,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "org.lineageos.aperture"
+        applicationId = "com.yigityanik.cameraapp"
         minSdk = 26
         targetSdk = 36
         versionCode = 1
