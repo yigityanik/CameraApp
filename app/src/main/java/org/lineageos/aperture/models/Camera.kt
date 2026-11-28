@@ -94,8 +94,15 @@ class Camera private constructor(
         VideoDynamicRange.fromDynamicRange(it)
     }
 
+    private val privateOutputSizes = camera2CameraInfo.getCameraCharacteristic(
+        CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP
+    )?.getOutputSizes(android.graphics.ImageFormat.PRIVATE)?.toSet()
+
     private val videoQualityForDynamicRanges = supportedVideoDynamicRanges.associateWith {
-        videoCapabilities.getSupportedQualities(it.dynamicRange)
+        videoCapabilities.getSupportedQualities(it.dynamicRange).filter { quality ->
+            val size = androidx.camera.video.QualitySelector.getResolution(cameraInfo, quality)
+            privateOutputSizes == null || size == null || size in privateOutputSizes
+        }
     }
 
     val supportedVideoQualities =
