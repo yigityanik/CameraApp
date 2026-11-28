@@ -97,8 +97,8 @@ import org.lineageos.aperture.ext.setNoiseReductionMode
 import org.lineageos.aperture.ext.setPadding
 import org.lineageos.aperture.ext.setShadingMode
 import org.lineageos.aperture.ext.setVideoStabilizationMode
-import org.lineageos.aperture.ext.slide
-import org.lineageos.aperture.ext.slideDown
+import org.lineageos.aperture.ext.hideToTop
+import org.lineageos.aperture.ext.slideFromTop
 import org.lineageos.aperture.ext.smoothRotate
 import org.lineageos.aperture.ext.transform
 import org.lineageos.aperture.ext.updateBarsVisibility
@@ -433,6 +433,13 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                 rightMargin = insets.right
             }
 
+            val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            secondaryBottomBarLayout.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+                topMargin = maxOf(insets.top, cutout.top)
+                leftMargin = insets.left
+                rightMargin = insets.right
+            }
+
             windowInsets
         }
 
@@ -450,7 +457,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
 
         // Set secondary bottom bar button callbacks
         proButton.setOnClickListener {
-            secondaryTopBarLayout.slide()
+            secondaryTopBarLayout.slideFromTop()
         }
         googleLensButton.setOnClickListener {
             dismissKeyguardAndRun {
@@ -482,8 +489,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
             handler.removeMessages(MSG_HIDE_EXPOSURE_SLIDER)
             handler.sendMessageDelayed(handler.obtainMessage(MSG_HIDE_EXPOSURE_SLIDER), 2000)
 
-            secondaryTopBarLayout.slideDown()
+            secondaryTopBarLayout.hideToTop()
         }
+        mainLayout.setOnClickListener { secondaryTopBarLayout.hideToTop() }
 
         // Observe preview stream state
         viewFinder.previewStreamState.observe(this) {
