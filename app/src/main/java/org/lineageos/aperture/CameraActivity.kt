@@ -18,6 +18,7 @@ import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.AnimatedVectorDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -146,6 +147,7 @@ import org.lineageos.aperture.ui.views.LensSelectorLayout
 import org.lineageos.aperture.ui.views.LevelerView
 import org.lineageos.aperture.ui.views.PreviewBlurView
 import org.lineageos.aperture.ui.views.VerticalSlider
+import org.lineageos.aperture.ui.views.ViewfinderMaskView
 import org.lineageos.aperture.utils.ExifUtils
 import org.lineageos.aperture.utils.GoogleLensUtils
 import org.lineageos.aperture.utils.PermissionsManager
@@ -202,6 +204,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
     private val videoRecordingStateButton by lazy { findViewById<ImageButton>(R.id.videoRecordingStateButton) }
     private val videoDynamicRangeButton by lazy { findViewById<Button>(R.id.videoDynamicRangeButton) }
     private val viewFinder by lazy { findViewById<PreviewView>(R.id.viewFinder) }
+    private val viewfinderMask by lazy { findViewById<ViewfinderMaskView>(R.id.viewfinderMask) }
     private val viewFinderFocus by lazy { findViewById<ImageView>(R.id.viewFinderFocus) }
     private val zoomLevel by lazy { findViewById<HorizontalSlider>(R.id.zoomLevel) }
 
@@ -733,6 +736,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
 
             fun frame(fraction: Float) {
                 previewViews.forEach { it.translationY = yFrom + (yTo - yFrom) * fraction }
+                updateViewFinderMask()
 
                 val dock = argbEvaluator.evaluate(fraction, dockFrom, dockTo) as Int
                 secondaryBottomBarLayout.setBackgroundColor(dock)
@@ -844,6 +848,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
 
         launch {
             viewModel.cameraConfiguration.collectLatest { cameraConfiguration ->
+                applyViewFinderZoom(cameraConfiguration)
                 bindCameraUseCases(cameraConfiguration)
             }
         }
@@ -1726,6 +1731,74 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
 
         aspectRatioButton.isEnabled =
             viewModel.cameraState.value == CameraState.IDLE && !highFrameRate
+    }
+
+    private fun viewFinderZoomFor(cameraConfiguration: CameraConfiguration) =
+        when (cameraConfiguration) {
+            is CameraConfiguration.Video -> when {
+                !cameraConfiguration.enableVideoStabilization -> 1f
+                (cameraConfiguration.videoFrameRate?.value ?: 30) > 30 -> 1.15f
+                else -> 1.25f
+            }
+
+            else -> 1f
+        }
+
+    private fun isViewFinderContent43(cameraConfiguration: CameraConfiguration) =
+        when (cameraConfiguration) {
+            is CameraConfiguration.Photo ->
+                cameraConfiguration.photoAspectRatio == AspectRatio.RATIO_4_3
+
+            is CameraConfiguration.Video -> cameraConfiguration.isVideoAspectRatio43
+            else -> false
+        }
+
+    private fun viewFinderContentHeight(is43: Boolean) = minOf(
+        viewFinder.height.toFloat(),
+        viewFinder.width * when (is43) {
+            true -> 4f / 3f
+            false -> 16f / 9f
+        }
+    )
+
+    private fun applyViewFinderZoom(cameraConfiguration: CameraConfiguration) {
+        val scale = viewFinderZoomFor(cameraConfiguration)
+        if (scale == 1f) {
+            viewFinder.scaleX = 1f
+            viewFinder.scaleY = 1f
+            viewFinder.clipBounds = null
+            updateViewFinderMask()
+            return
+        }
+
+        val width = viewFinder.width.toFloat()
+        val contentHeight = viewFinderContentHeight(isViewFinderContent43(cameraConfiguration))
+        val halfWidth = width / 2f / scale
+        val halfHeight = contentHeight / 2f / scale
+
+        viewFinder.pivotX = width / 2f
+        viewFinder.pivotY = contentHeight / 2f
+        viewFinder.scaleX = scale
+        viewFinder.scaleY = scale
+        viewFinder.clipBounds = Rect(
+            (width / 2f - halfWidth).toInt(),
+            (contentHeight / 2f - halfHeight).toInt(),
+            (width / 2f + halfWidth).toInt(),
+            (contentHeight / 2f + halfHeight).toInt(),
+        )
+        updateViewFinderMask()
+    }
+
+    private fun updateViewFinderMask() {
+        if (viewFinder.clipBounds == null) {
+            viewfinderMask.setHole(null)
+            return
+        }
+
+        val top = viewFinder.translationY
+        viewfinderMask.setHole(
+            RectF(0f, top, viewFinder.width.toFloat(), top + viewFinder.pivotY * 2f)
+        )
     }
 
     private fun overrideVideoViewPort(is43: Boolean) {
