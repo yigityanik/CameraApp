@@ -153,27 +153,8 @@ class SettingsActivity : AppCompatActivity(R.layout.activity_settings) {
     }
 
     class RootSettingsFragment : SettingsFragment(R.xml.root_preferences) {
-        private val enableZsl by lazy { findPreference<SwitchPreference>("enable_zsl")!! }
-        private val photoCaptureMode by lazy {
-            findPreference<ListPreference>("photo_capture_mode")!!
-        }
         private val saveLocation by lazy { findPreference<SwitchPreference>("save_location") }
         private val shutterSound by lazy { findPreference<SwitchPreference>("shutter_sound") }
-
-        private val photoCaptureModePreferenceChangeListener =
-            Preference.OnPreferenceChangeListener { preference, newValue ->
-                val currentPhotoCaptureMode = if (preference == photoCaptureMode) {
-                    newValue as String
-                } else {
-                    photoCaptureMode.value
-                }
-
-                val enableZslCanBeEnabled = currentPhotoCaptureMode == "minimize_latency"
-                enableZsl.isChecked = enableZsl.isChecked && enableZslCanBeEnabled
-                enableZsl.isEnabled = enableZslCanBeEnabled
-
-                true
-            }
 
         @Suppress("UnsafeOptInUsageError")
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
@@ -206,10 +187,6 @@ class SettingsActivity : AppCompatActivity(R.layout.activity_settings) {
                     }
             }
             shutterSound?.isVisible = !CameraSoundsUtils.mustPlaySounds
-
-            // Photo capture mode
-            photoCaptureMode.onPreferenceChangeListener = photoCaptureModePreferenceChangeListener
-            enableZsl.isEnabled = photoCaptureMode.value == "minimize_latency"
         }
     }
 
@@ -373,8 +350,6 @@ class SettingsActivity : AppCompatActivity(R.layout.activity_settings) {
         private val HardwareKey.invertSharedPreferenceKey: String
             get() = "${sharedPreferencesKeyPrefix}_invert"
     }
-
-    class ProcessingSettingsFragment : SettingsFragment(R.xml.processing_preferences)
 
     companion object {
         private val LOG_TAG = SettingsActivity::class.simpleName!!
