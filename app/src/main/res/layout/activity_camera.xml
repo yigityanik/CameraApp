@@ -34,16 +34,17 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <org.lineageos.aperture.ui.views.PreviewBlurView
-        android:id="@+id/previewBlurView"
+    <org.lineageos.aperture.ui.views.ViewfinderCoverView
+        android:id="@+id/viewfinderCover"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        android:background="@android:color/black"
-        android:scaleType="centerCrop"
-        app:layout_constraintBottom_toBottomOf="@+id/viewFinder"
-        app:layout_constraintEnd_toEndOf="@+id/viewFinder"
-        app:layout_constraintStart_toStartOf="@+id/viewFinder"
-        app:layout_constraintTop_toTopOf="@+id/viewFinder" />
+        android:clickable="true"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
 
     <ImageView
         android:id="@+id/viewFinderFocus"

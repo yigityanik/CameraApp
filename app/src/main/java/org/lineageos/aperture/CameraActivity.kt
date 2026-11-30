@@ -94,6 +94,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.guava.await
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.lineageos.aperture.ext.camera2CameraControl
@@ -145,9 +146,9 @@ import org.lineageos.aperture.ui.views.HorizontalSlider
 import org.lineageos.aperture.ui.views.IslandView
 import org.lineageos.aperture.ui.views.LensSelectorLayout
 import org.lineageos.aperture.ui.views.LevelerView
-import org.lineageos.aperture.ui.views.PreviewBlurView
-import org.lineageos.aperture.ui.views.VerticalSlider
+import org.lineageos.aperture.ui.views.ViewfinderCoverView
 import org.lineageos.aperture.ui.views.ViewfinderMaskView
+import org.lineageos.aperture.ui.views.VerticalSlider
 import org.lineageos.aperture.utils.ExifUtils
 import org.lineageos.aperture.utils.GoogleLensUtils
 import org.lineageos.aperture.utils.PermissionsManager
@@ -189,7 +190,6 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
     private val levelerView by lazy { findViewById<LevelerView>(R.id.levelerView) }
     private val mainLayout by lazy { findViewById<ConstraintLayout>(R.id.mainLayout) }
     private val micButton by lazy { findViewById<Button>(R.id.micButton) }
-    private val previewBlurView by lazy { findViewById<PreviewBlurView>(R.id.previewBlurView) }
     private val primaryBarLayout by lazy { findViewById<ConstraintLayout>(R.id.primaryBarLayout) }
     private val proButton by lazy { findViewById<ImageButton>(R.id.proButton) }
     private val screenFlashView by lazy { findViewById<ScreenFlashView>(R.id.screenFlashView) }
@@ -204,6 +204,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
     private val videoRecordingStateButton by lazy { findViewById<ImageButton>(R.id.videoRecordingStateButton) }
     private val videoDynamicRangeButton by lazy { findViewById<Button>(R.id.videoDynamicRangeButton) }
     private val viewFinder by lazy { findViewById<PreviewView>(R.id.viewFinder) }
+    private val viewfinderCover by lazy { findViewById<ViewfinderCoverView>(R.id.viewfinderCover) }
     private val viewfinderMask by lazy { findViewById<ViewfinderMaskView>(R.id.viewfinderMask) }
     private val viewFinderFocus by lazy { findViewById<ImageView>(R.id.viewFinderFocus) }
     private val zoomLevel by lazy { findViewById<HorizontalSlider>(R.id.zoomLevel) }
@@ -528,8 +529,11 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                     gridView.alpha = 1f
                     gridView.previewView = viewFinder
 
-                    // Hide preview blur
-                    previewBlurView.isVisible = false
+                    // Hide viewfinder cover
+                    viewFinderAwaitingStream = false
+                    if (hasWindowFocus()) {
+                        viewfinderCover.hide(viewFinderSettleDelay())
+                    }
 
                     // Issue capture if requested via assistant
                     if ((launchedViaVoiceIntent || assistantIntent?.cameraOpenOnly != null)
@@ -624,9 +628,6 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
             viewModel.setCameraMode(it)
         }
 
-        // Bind viewfinder and preview blur view
-        previewBlurView.previewView = viewFinder
-
         // Observe QR dialog dismiss
         qrBottomSheetDialog.setOnDismissListener {
             viewModel.onQrDialogDismissed()
@@ -714,7 +715,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
     }
 
     private val previewViews
-        get() = listOf(viewFinder, previewBlurView)
+        get() = listOf(viewFinder)
 
     private var aspectChromeIs43: Boolean? = null
     private var aspectChromeAnimator: ValueAnimator? = null
@@ -770,6 +771,46 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                 interpolator = DecelerateInterpolator()
                 addUpdateListener { frame(it.animatedValue as Float) }
                 start()
+            }
+        }
+    }
+
+    private var pausedCameraConfiguration: CameraConfiguration? = null
+    private var viewFinderAwaitingStream = false
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+
+        if (viewModel.cameraState.value != CameraState.IDLE) {
+            return
+        }
+
+        if (!hasFocus) {
+            viewfinderCover.showBlack()
+        } else if (!viewFinderAwaitingStream) {
+            viewfinderCover.hide()
+        }
+    }
+
+    override fun onPause() {
+        val cameraConfiguration = boundCameraConfiguration
+        if (cameraConfiguration != null && viewModel.cameraState.value == CameraState.IDLE) {
+            viewfinderCover.showBlack()
+            viewModel.cameraController.unbind()
+            pausedCameraConfiguration = cameraConfiguration
+            viewFinderAwaitingStream = true
+        }
+
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+
+        pausedCameraConfiguration?.let {
+            pausedCameraConfiguration = null
+            if (viewModel.cameraState.value == CameraState.IDLE) {
+                bindCameraUseCases(it)
             }
         }
     }
@@ -850,7 +891,16 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
 
         launch {
             viewModel.cameraConfiguration.collectLatest { cameraConfiguration ->
+                if (!viewfinderCover.isHolding) {
+                    coverViewFinder()
+                }
+                val moveDuration = viewfinderCover.moveTo(
+                    viewFinderContentRect(cameraConfiguration)
+                )
                 applyViewFinderZoom(cameraConfiguration)
+                if (moveDuration > 0L) {
+                    delay(moveDuration)
+                }
                 bindCameraUseCases(cameraConfiguration)
             }
         }
@@ -1735,6 +1785,15 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
             viewModel.cameraState.value == CameraState.IDLE && !highFrameRate
     }
 
+    private fun viewFinderSettleDelay(): Long {
+        val cameraConfiguration = boundCameraConfiguration
+        return when (cameraConfiguration is CameraConfiguration.Video
+                && cameraConfiguration.enableVideoStabilization) {
+            true -> 500L
+            false -> 150L
+        }
+    }
+
     private fun viewFinderZoomFor(cameraConfiguration: CameraConfiguration) =
         when (cameraConfiguration) {
             is CameraConfiguration.Video -> when {
@@ -1762,6 +1821,28 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
             false -> 16f / 9f
         }
     )
+
+    private fun viewFinderContentRect(cameraConfiguration: CameraConfiguration): RectF {
+        val is43 = isViewFinderContent43(cameraConfiguration)
+        val top = when (is43) {
+            true -> secondaryBottomBarLayout.bottom.toFloat()
+            false -> 0f
+        }
+
+        return RectF(0f, top, viewFinder.width.toFloat(), top + viewFinderContentHeight(is43))
+    }
+
+    private fun coverViewFinder() {
+        val contentHeight = viewFinderContentHeight(aspectChromeIs43 == true)
+        val top = viewFinder.translationY
+        val src = viewFinder.clipBounds ?: Rect(0, 0, viewFinder.width, contentHeight.toInt())
+
+        viewfinderCover.showSnapshot(
+            viewFinder.bitmap,
+            src,
+            RectF(0f, top, viewFinder.width.toFloat(), top + contentHeight),
+        )
+    }
 
     private fun applyViewFinderZoom(cameraConfiguration: CameraConfiguration) {
         val scale = viewFinderZoomFor(cameraConfiguration)
@@ -1829,9 +1910,11 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
             "Trying to rebind camera while camera is not in IDLE state"
         }
 
-        // Show blurred preview
-        previewBlurView.freeze()
-        previewBlurView.isVisible = true
+        // Cover the viewfinder until the new stream is running
+        viewFinderAwaitingStream = true
+        if (!viewfinderCover.isHolding) {
+            coverViewFinder()
+        }
 
         // Unbind previous use cases
         viewModel.cameraController.unbind()
