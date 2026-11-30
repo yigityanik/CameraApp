@@ -32,6 +32,7 @@ import android.os.Looper
 import android.os.Message
 import android.provider.MediaStore
 import android.util.Log
+import android.util.Rational
 import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -49,6 +50,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
+import androidx.camera.core.ViewPort
 import androidx.camera.core.ExperimentalZeroShutterLag
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.MirrorMode
@@ -56,6 +58,7 @@ import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.video.Quality
+import androidx.camera.video.Recorder
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.CameraController
@@ -457,7 +460,12 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         }
 
         // Set secondary top bar button callbacks
-        aspectRatioButton.setOnClickListener { viewModel.cyclePhotoAspectRatio() }
+        aspectRatioButton.setOnClickListener {
+            when (viewModel.cameraMode.value) {
+                CameraMode.VIDEO -> viewModel.cycleVideoAspectRatio()
+                else -> viewModel.cyclePhotoAspectRatio()
+            }
+        }
         videoQualityButton.setOnClickListener { viewModel.cycleVideoQuality() }
         videoFrameRateButton.setOnClickListener { viewModel.cycleVideoFrameRate() }
         videoDynamicRangeButton.setOnClickListener { viewModel.cycleVideoDynamicRange() }
@@ -846,7 +854,6 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                 secondaryTopBarLayout.isVisible = false
 
                 // Update secondary top bar buttons
-                aspectRatioButton.isVisible = cameraMode != CameraMode.VIDEO
                 videoQualityButton.isVisible = cameraMode == CameraMode.VIDEO
                 photoHdrButton.isVisible = cameraMode == CameraMode.PHOTO
                         && boundCameraConfiguration?.camera?.supportsSceneHdr != false
@@ -1004,7 +1011,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
             viewModel.cameraState.collectLatest { cameraState ->
                 // Update secondary bar buttons
                 timerButton.isEnabled = cameraState == CameraState.IDLE
-                aspectRatioButton.isEnabled = cameraState == CameraState.IDLE
+                updateAspectRatioButtonEnabled()
                 videoStabilizationButton.isEnabled = cameraState == CameraState.IDLE
                 effectButton.isEnabled = cameraState == CameraState.IDLE
                 settingsButton.isEnabled = cameraState == CameraState.IDLE
@@ -1303,21 +1310,38 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         }
 
         launch {
-            combine(viewModel.cameraMode, viewModel.photoAspectRatio) { cameraMode, photoAspectRatio ->
-                cameraMode == CameraMode.PHOTO && photoAspectRatio == AspectRatio.RATIO_4_3
+            combine(
+                viewModel.cameraMode,
+                viewModel.photoAspectRatio,
+                viewModel.videoAspectRatio,
+            ) { cameraMode, photoAspectRatio, videoAspectRatio ->
+                when (cameraMode) {
+                    CameraMode.PHOTO -> photoAspectRatio == AspectRatio.RATIO_4_3
+                    CameraMode.VIDEO -> videoAspectRatio == AspectRatio.RATIO_4_3
+                    else -> false
+                }
             }.collectLatest {
                 applyAspectChrome(it)
             }
         }
 
         launch {
-            viewModel.photoAspectRatio.collectLatest { photoAspectRatio ->
+            combine(
+                viewModel.cameraMode,
+                viewModel.photoAspectRatio,
+                viewModel.videoAspectRatio,
+            ) { cameraMode, photoAspectRatio, videoAspectRatio ->
+                when (cameraMode) {
+                    CameraMode.VIDEO -> videoAspectRatio
+                    else -> photoAspectRatio
+                }
+            }.collectLatest { aspectRatio ->
                 // Update secondary bar buttons
                 aspectRatioButton.setText(
-                    when (photoAspectRatio) {
+                    when (aspectRatio) {
                         AspectRatio.RATIO_4_3 -> R.string.aspect_ratio_4_3
                         AspectRatio.RATIO_16_9 -> R.string.aspect_ratio_16_9
-                        else -> throw Exception("Unknown aspect ratio $photoAspectRatio")
+                        else -> throw Exception("Unknown aspect ratio $aspectRatio")
                     }
                 )
             }
@@ -1495,6 +1519,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
 
         launch {
             viewModel.cameraConfiguration.collectLatest { cameraConfiguration ->
+                aspectRatioCameraConfiguration = cameraConfiguration
+                updateAspectRatioButtonEnabled()
+
                 if (cameraConfiguration !is CameraConfiguration.Video) {
                     return@collectLatest
                 }
@@ -1681,6 +1708,44 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         viewModel.cameraController.videoCaptureTargetFrameRate
     }
 
+    private val CameraConfiguration.Video.isVideoAspectRatio43
+        get() = videoAspectRatio == AspectRatio.RATIO_4_3 && videoQuality == Quality.FHD
+
+    private val cameraControllerViewPortField by lazy {
+        CameraController::class.java.getDeclaredField("mViewPort").apply {
+            isAccessible = true
+        }
+    }
+
+    private var aspectRatioCameraConfiguration: CameraConfiguration? = null
+
+    private fun updateAspectRatioButtonEnabled() {
+        val cameraConfiguration = aspectRatioCameraConfiguration
+        val highFrameRate = cameraConfiguration is CameraConfiguration.Video
+                && (cameraConfiguration.videoFrameRate?.value ?: 0) > 30
+
+        aspectRatioButton.isEnabled =
+            viewModel.cameraState.value == CameraState.IDLE && !highFrameRate
+    }
+
+    private fun overrideVideoViewPort(is43: Boolean) {
+        val viewPort = viewFinder.viewPort ?: return
+        val aspectRatio = viewPort.aspectRatio
+        val ratio = when {
+            !is43 -> aspectRatio
+            aspectRatio.numerator < aspectRatio.denominator -> Rational(3, 4)
+            else -> Rational(4, 3)
+        }
+
+        cameraControllerViewPortField.set(
+            viewModel.cameraController,
+            ViewPort.Builder(ratio, viewPort.rotation)
+                .setScaleType(viewPort.scaleType)
+                .setLayoutDirection(viewPort.layoutDirection)
+                .build()
+        )
+    }
+
     /**
      * Rebind cameraProvider use cases
      */
@@ -1801,8 +1866,12 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                 }
 
                 // Set the quality
+                overrideVideoViewPort(cameraConfiguration.isVideoAspectRatio43)
                 viewModel.cameraController.videoCaptureQualitySelector =
-                    QualitySelector.from(cameraConfiguration.videoQuality)
+                    when (cameraConfiguration.isVideoAspectRatio43) {
+                        true -> Recorder.DEFAULT_QUALITY_SELECTOR
+                        false -> QualitySelector.from(cameraConfiguration.videoQuality)
+                    }
 
                 val highFrameRate = (cameraConfiguration.videoFrameRate?.value ?: 0) > 30
                 viewModel.cameraController.videoCaptureTargetFrameRate =
@@ -1814,7 +1883,13 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                 viewModel.cameraController.previewResolutionSelector =
                     ResolutionSelector.Builder()
                         .setAspectRatioStrategy(
-                            AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+                            AspectRatioStrategy(
+                                when (cameraConfiguration.isVideoAspectRatio43) {
+                                    true -> AspectRatio.RATIO_4_3
+                                    false -> AspectRatio.RATIO_16_9
+                                },
+                                AspectRatioStrategy.FALLBACK_RULE_AUTO,
+                            )
                         )
                         .build()
 

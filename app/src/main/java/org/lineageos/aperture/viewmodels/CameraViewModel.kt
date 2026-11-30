@@ -645,6 +645,25 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
         )
 
     /**
+     * Video aspect ratio.
+     * @see AspectRatio.Ratio
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val videoAspectRatio = cameraConfiguration
+        .mapLatest { cameraConfiguration ->
+            when (cameraConfiguration) {
+                is CameraConfiguration.Video -> cameraConfiguration.videoAspectRatio
+                else -> preferencesRepository.videoAspectRatio.value
+            }
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(),
+            initialValue = preferencesRepository.videoAspectRatio.value,
+        )
+
+    /**
      * Photo effect.
      * @see ExtensionMode.Mode
      */
@@ -1467,6 +1486,27 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
         }
 
     /**
+     * Cycle the video aspect ratio.
+     */
+    fun cycleVideoAspectRatio() =
+        updateConfiguration<CameraConfiguration.Video> { cameraConfiguration ->
+            if ((cameraConfiguration.videoFrameRate?.value ?: 0) > 30) {
+                return@updateConfiguration cameraConfiguration
+            }
+
+            val newAspectRatio = when (cameraConfiguration.videoAspectRatio) {
+                AspectRatio.RATIO_4_3 -> AspectRatio.RATIO_16_9
+                else -> AspectRatio.RATIO_4_3
+            }
+
+            preferencesRepository.videoAspectRatio.value = newAspectRatio
+
+            cameraConfiguration.copy(
+                videoAspectRatio = newAspectRatio,
+            )
+        }
+
+    /**
      * Cycle the video quality.
      */
     fun cycleVideoQuality() =
@@ -1519,10 +1559,17 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
                 cameraConfiguration.videoFrameRate
             )
 
+            val videoAspectRatio = when ((videoFrameRate?.value ?: 0) > 30) {
+                true -> AspectRatio.RATIO_16_9
+                false -> cameraConfiguration.videoAspectRatio
+            }
+
             preferencesRepository.videoFrameRate.value = videoFrameRate
+            preferencesRepository.videoAspectRatio.value = videoAspectRatio
 
             cameraConfiguration.copy(
                 videoFrameRate = videoFrameRate,
+                videoAspectRatio = videoAspectRatio,
             )
         }
 
@@ -1792,6 +1839,7 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
                 camera = camera,
                 camera2Options = buildVideoCamera2Options(camera),
                 videoQuality = videoQuality,
+                videoAspectRatio = preferencesRepository.videoAspectRatio.value,
                 videoFrameRate = videoFrameRate,
                 videoDynamicRange = videoDynamicRange,
                 videoMirrorMode = preferencesRepository.videoMirrorMode.value,

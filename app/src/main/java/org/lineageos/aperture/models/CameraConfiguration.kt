@@ -96,11 +96,13 @@ sealed interface CameraConfiguration {
      * @param videoDynamicRange The [VideoDynamicRange] to use
      * @param videoMirrorMode The [VideoMirrorMode] to use
      * @param enableVideoStabilization Whether to enable video stabilization or not
+     * @param videoAspectRatio The [AspectRatio] to use
      */
     data class Video(
         override val camera: Camera,
         override val camera2Options: Camera2Options,
         val videoQuality: Quality,
+        val videoAspectRatio: Int,
         val videoFrameRate: FrameRate?,
         val videoDynamicRange: VideoDynamicRange,
         val videoMirrorMode: VideoMirrorMode,
