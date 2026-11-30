@@ -65,6 +65,7 @@ import androidx.camera.viewfinder.core.ZoomGestureDetector
 import androidx.cardview.widget.CardView
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.content.ContextCompat
+import androidx.core.util.toRange
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -1642,6 +1643,10 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         }
     }
 
+    private val defaultVideoCaptureTargetFrameRate by lazy {
+        viewModel.cameraController.videoCaptureTargetFrameRate
+    }
+
     /**
      * Rebind cameraProvider use cases
      */
@@ -1765,6 +1770,13 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                 viewModel.cameraController.videoCaptureQualitySelector =
                     QualitySelector.from(cameraConfiguration.videoQuality)
 
+                val highFrameRate = (cameraConfiguration.videoFrameRate?.value ?: 0) > 30
+                viewModel.cameraController.videoCaptureTargetFrameRate =
+                    when (highFrameRate) {
+                        true -> cameraConfiguration.videoFrameRate!!.range.toRange()
+                        false -> defaultVideoCaptureTargetFrameRate
+                    }
+
                 viewModel.cameraController.previewResolutionSelector =
                     ResolutionSelector.Builder()
                         .setAspectRatioStrategy(
@@ -1789,7 +1801,10 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                         }
                     }
 
-                CameraController.VIDEO_CAPTURE or CameraController.IMAGE_CAPTURE
+                when (highFrameRate) {
+                    true -> CameraController.VIDEO_CAPTURE
+                    false -> CameraController.VIDEO_CAPTURE or CameraController.IMAGE_CAPTURE
+                }
             }
 
             is CameraConfiguration.Qr -> {
