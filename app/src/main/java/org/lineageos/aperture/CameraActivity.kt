@@ -455,7 +455,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
 
             val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
             secondaryBottomBarLayout.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                topMargin = maxOf(insets.top, cutout.top)
+                topMargin = cutout.top
                 leftMargin = insets.left
                 rightMargin = insets.right
             }
