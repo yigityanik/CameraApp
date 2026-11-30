@@ -522,6 +522,8 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         viewFinder.previewStreamState.observe(this) {
             when (it) {
                 PreviewView.StreamState.STREAMING -> {
+                    window.setBackgroundDrawableResource(android.R.color.black)
+
                     // Show grid
                     gridView.alpha = 1f
                     gridView.previewView = viewFinder
