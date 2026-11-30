@@ -1561,6 +1561,18 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
     }
 
     /**
+     * Toggle video stabilization.
+     */
+    fun toggleVideoStabilization() {
+        if (cameraState.value != CameraState.IDLE) {
+            return
+        }
+
+        preferencesRepository.videoStabilization.value =
+            !preferencesRepository.videoStabilization.value
+    }
+
+    /**
      * Toggle the video microphone status.
      */
     fun toggleVideoMicrophoneEnabled() = setVideoMicrophoneEnabled(!videoMicMode.value)

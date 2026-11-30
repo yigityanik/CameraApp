@@ -23,6 +23,8 @@
     <string name="video_snapshot_failed">Could not take a photo while recording</string>
     <string name="photo_hdr_off">HDR off</string>
     <string name="photo_hdr_on">HDR on</string>
+    <string name="video_stabilization_off">EIS off</string>
+    <string name="video_stabilization_on">EIS on</string>
 
     <!-- Secondary button text -->
     <string name="timer_off">TIMER OFF</string>

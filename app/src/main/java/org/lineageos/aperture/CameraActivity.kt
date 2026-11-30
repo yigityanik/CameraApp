@@ -167,6 +167,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
     private val countDownView by lazy { findViewById<CountDownView>(R.id.countDownView) }
     private val effectButton by lazy { findViewById<Button>(R.id.effectButton) }
     private val photoHdrButton by lazy { findViewById<Button>(R.id.photoHdrButton) }
+    private val videoStabilizationButton by lazy {
+        findViewById<Button>(R.id.videoStabilizationButton)
+    }
     private val exposureLevel by lazy { findViewById<VerticalSlider>(R.id.exposureLevel) }
     private val flashButton by lazy { findViewById<ImageButton>(R.id.flashButton) }
     private val flipCameraButton by lazy { findViewById<ImageButton>(R.id.flipCameraButton) }
@@ -460,6 +463,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
         videoDynamicRangeButton.setOnClickListener { viewModel.cycleVideoDynamicRange() }
         effectButton.setOnClickListener { viewModel.cycleExtensionMode() }
         photoHdrButton.setOnClickListener { viewModel.togglePhotoHdr() }
+        videoStabilizationButton.setOnClickListener { viewModel.toggleVideoStabilization() }
         gridButton.setOnClickListener { viewModel.cycleGridMode() }
         timerButton.setOnClickListener { viewModel.toggleTimerMode() }
         micButton.setOnClickListener { viewModel.toggleVideoMicrophoneEnabled() }
@@ -847,6 +851,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                 photoHdrButton.isVisible = cameraMode == CameraMode.PHOTO
                         && boundCameraConfiguration?.camera?.supportsSceneHdr != false
                 videoFrameRateButton.isVisible = cameraMode == CameraMode.VIDEO
+                videoStabilizationButton.isVisible = cameraMode == CameraMode.VIDEO
                 videoDynamicRangeButton.isVisible = cameraMode == CameraMode.VIDEO
                 micButton.isVisible = cameraMode == CameraMode.VIDEO
 
@@ -1000,6 +1005,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                 // Update secondary bar buttons
                 timerButton.isEnabled = cameraState == CameraState.IDLE
                 aspectRatioButton.isEnabled = cameraState == CameraState.IDLE
+                videoStabilizationButton.isEnabled = cameraState == CameraState.IDLE
                 effectButton.isEnabled = cameraState == CameraState.IDLE
                 settingsButton.isEnabled = cameraState == CameraState.IDLE
 
@@ -1484,6 +1490,34 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                     viewModel.cameraController.unbind()
                     bindCameraUseCases(cameraConfiguration)
                 }
+            }
+        }
+
+        launch {
+            viewModel.cameraConfiguration.collectLatest { cameraConfiguration ->
+                if (cameraConfiguration !is CameraConfiguration.Video) {
+                    return@collectLatest
+                }
+
+                videoStabilizationButton.isVisible =
+                    cameraConfiguration.camera.supportedVideoStabilizationModes.size > 1
+
+                val enabled = cameraConfiguration.enableVideoStabilization
+                videoStabilizationButton.setCompoundDrawablesWithIntrinsicBounds(
+                    0,
+                    when (enabled) {
+                        true -> R.drawable.ic_video_stabilization_on
+                        false -> R.drawable.ic_video_stabilization_off
+                    },
+                    0,
+                    0
+                )
+                videoStabilizationButton.setText(
+                    when (enabled) {
+                        true -> R.string.video_stabilization_on
+                        false -> R.string.video_stabilization_off
+                    }
+                )
             }
         }
 
