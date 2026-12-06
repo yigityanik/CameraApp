@@ -91,6 +91,7 @@ enum class HardwareKey(
                     this[it] = Pair(key, false)
                 }
             }
+            this[KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE] = Pair(CAMERA, true)
         }.toMap()
 
         /**
