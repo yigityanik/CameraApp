@@ -1585,8 +1585,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
 
                 videoStabilizationButton.isVisible =
                     cameraConfiguration.camera.supportedVideoStabilizationModes.size > 1
+                        && cameraConfiguration.supportsVideoStabilization
 
-                val enabled = cameraConfiguration.enableVideoStabilization
+                val enabled = cameraConfiguration.useVideoStabilization
                 videoStabilizationButton.setCompoundDrawablesWithIntrinsicBounds(
                     0,
                     when (enabled) {
@@ -1788,7 +1789,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
     private fun viewFinderSettleDelay(): Long {
         val cameraConfiguration = boundCameraConfiguration
         return when (cameraConfiguration is CameraConfiguration.Video
-                && cameraConfiguration.enableVideoStabilization) {
+                && cameraConfiguration.useVideoStabilization) {
             true -> 500L
             false -> 150L
         }
@@ -1797,7 +1798,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
     private fun viewFinderZoomFor(cameraConfiguration: CameraConfiguration) =
         when (cameraConfiguration) {
             is CameraConfiguration.Video -> when {
-                !cameraConfiguration.enableVideoStabilization -> 1f
+                !cameraConfiguration.useVideoStabilization -> 1f
                 (cameraConfiguration.videoFrameRate?.value ?: 30) > 30 -> 1.15f
                 else -> 1.25f
             }
@@ -2068,7 +2069,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                         }
                     }
 
-                when (highFrameRate) {
+                // The HAL rejects a full size photo stream next to 4K video
+                // and above 30 FPS it caps the sensor at 30 FPS
+                when (highFrameRate || cameraConfiguration.videoQuality == Quality.UHD) {
                     true -> CameraController.VIDEO_CAPTURE
                     false -> CameraController.VIDEO_CAPTURE or CameraController.IMAGE_CAPTURE
                 }
@@ -2144,7 +2147,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                 .setVideoStabilizationMode(
                     when (cameraConfiguration) {
                         is CameraConfiguration.Video -> when (
-                            cameraConfiguration.enableVideoStabilization
+                            cameraConfiguration.useVideoStabilization
                         ) {
                             true -> VideoStabilizationMode.getMode(cameraConfiguration.camera)
                             false -> null
