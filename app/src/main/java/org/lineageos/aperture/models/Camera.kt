@@ -94,9 +94,23 @@ class Camera private constructor(
         VideoDynamicRange.fromDynamicRange(it)
     }
 
-    private val privateOutputSizes = camera2CameraInfo.getCameraCharacteristic(
+    private val streamConfigurationMap = camera2CameraInfo.getCameraCharacteristic(
         CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP
-    )?.getOutputSizes(android.graphics.ImageFormat.PRIVATE)?.toSet()
+    )
+
+    private val privateOutputSizes = streamConfigurationMap
+        ?.getOutputSizes(android.graphics.ImageFormat.PRIVATE)?.toSet()
+
+    private val maxFrameRateFor = fun(quality: androidx.camera.video.Quality): Int? {
+        val size = androidx.camera.video.QualitySelector.getResolution(cameraInfo, quality)
+            ?: return null
+        val minFrameDuration = runCatching {
+            streamConfigurationMap?.getOutputMinFrameDuration(
+                android.graphics.ImageFormat.PRIVATE, size
+            )
+        }.getOrNull()?.takeIf { it > 0 } ?: return null
+        return (1_000_000_000.0 / minFrameDuration + 0.5).toInt()
+    }
 
     private val videoQualityForDynamicRanges = supportedVideoDynamicRanges.associateWith {
         videoCapabilities.getSupportedQualities(it.dynamicRange).filter { quality ->
@@ -116,6 +130,9 @@ class Camera private constructor(
                         } else {
                             add(frameRate)
                         }
+                    }
+                    maxFrameRateFor(it)?.let { maxFrameRate ->
+                        removeAll { frameRate -> frameRate.value > maxFrameRate }
                     }
                 }.toSet(),
                 videoQualityForDynamicRanges.entries.filter { dynamicRangeToQualities ->
