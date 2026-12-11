@@ -111,8 +111,9 @@ sealed interface CameraConfiguration {
         override val cameraMode = CameraMode.VIDEO
         override val extensionMode = ExtensionMode.NONE
 
-        // No EIS margin at 4K, the HAL can not crop above it
-        val supportsVideoStabilization = videoQuality != Quality.UHD
+        // No EIS margin at 4K or above 30 FPS, the HAL can not crop there
+        val supportsVideoStabilization = videoQuality != Quality.UHD &&
+                (videoFrameRate?.value ?: 30) <= 30
 
         val useVideoStabilization = enableVideoStabilization && supportsVideoStabilization
     }
